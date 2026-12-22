@@ -3,21 +3,27 @@
  *
  * Scenes are pushed with `run()`, which returns a promise of the scene's result, so
  * event scripts read top to bottom: `await g.run(new Dialog(...))`. Only the top
- * scene updates; scenes are drawn bottom-up from the topmost opaque one, and the 3D
- * world is rendered underneath when any visible scene asks for it.
+ * scene updates. Each of the two screens is drawn bottom-up from its topmost opaque
+ * scene, with the 3D world behind the top screen when a visible scene asks for it.
  */
 import type { Input } from '../core/input';
-import type { View } from '../core/view';
+import type { ScreenId, View } from '../core/view';
 import type { SaveData } from './state';
 import type { World3D } from '../world/world3d';
 
 export interface Scene {
+  /** Screen that `draw` paints; the top one unless set. */
+  screen?: ScreenId;
+  /** Screen whose taps this scene handles; defaults to `screen`. */
+  touchScreen?: ScreenId;
   /** Covers the whole screen, so nothing below needs drawing. */
   opaque?: boolean;
   /** Wants the 3D world rendered behind it. */
   showWorld?: boolean;
   update(dt: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
+  /** Optional bottom-screen picture for scenes that own both screens. Covers what is below. */
+  drawBottom?(ctx: CanvasRenderingContext2D): void;
   /** Called when this scene becomes the top again. */
   resume?(): void;
 }
@@ -104,6 +110,7 @@ export class Game {
     this.time += dt;
     if (this.save) this.save.playTime += dt;
     this.input.poll();
+    this.input.touchScreen = this.top?.touchScreen ?? this.top?.screen ?? 'top';
     this.top?.update(dt);
 
     if (this.fade !== this.fadeTarget) {
@@ -116,21 +123,32 @@ export class Game {
       }
     }
 
-    let first = this.stack.length - 1;
-    while (first > 0 && !this.stack[first].scene.opaque) first--;
-    const visible = this.stack.slice(Math.max(0, first));
-    const wantWorld = visible.some((e) => e.scene.showWorld);
-    this.world.setVisible(wantWorld);
+    // Top screen: everything from the topmost opaque scene up, over the 3D world.
+    const tops = this.stack.map((e) => e.scene).filter((s) => (s.screen ?? 'top') === 'top');
+    const visible = tops.slice(Math.max(0, tops.findLastIndex((s) => s.opaque)));
+    const wantWorld = visible.some((s) => s.showWorld);
     if (wantWorld) this.world.render(dt);
+    this.paint('top', visible.map((s) => (ctx) => s.draw(ctx)));
 
-    const ctx = this.view.begin();
-    for (const e of visible) {
+    // Bottom screen: menus, and the lower half of scenes that use both.
+    const lows: { opaque: boolean; draw: (ctx: CanvasRenderingContext2D) => void }[] = [];
+    for (const { scene: s } of this.stack) {
+      if (s.screen === 'bottom') lows.push({ opaque: !!s.opaque, draw: (c) => s.draw(c) });
+      if (s.drawBottom) lows.push({ opaque: true, draw: (c) => s.drawBottom!(c) });
+    }
+    this.paint('bottom', lows.slice(Math.max(0, lows.findLastIndex((l) => l.opaque))).map((l) => l.draw));
+    this.view.present(wantWorld ? this.world.canvas : null);
+  }
+
+  private paint(screen: ScreenId, layers: ((ctx: CanvasRenderingContext2D) => void)[]): void {
+    const ctx = this.view.begin(screen);
+    for (const draw of layers) {
       ctx.save();
-      e.scene.draw(ctx);
+      draw(ctx);
       ctx.restore();
     }
     if (this.fade > 0) {
-      ctx.globalAlpha = this.fade;
+      ctx.globalAlpha = Math.round(this.fade * 8) / 8;
       ctx.fillStyle = this.fadeColor;
       ctx.fillRect(0, 0, this.view.width, this.view.height);
       ctx.globalAlpha = 1;

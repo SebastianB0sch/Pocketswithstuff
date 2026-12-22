@@ -11,7 +11,7 @@ import type { Game, Scene } from '../game/game';
 import { addItem, markSeen, type Facing } from '../game/state';
 import { runBattle } from '../battle/scene';
 import { say, yesNo, type DialogOptions } from '../ui/dialog';
-import { C, outlined, panel, roundRect, text } from '../ui/draw';
+import { C, measure, panel, roundRect, snap, stripes, text } from '../ui/draw';
 import { openStartMenu } from '../ui/startmenu';
 import { TouchPad } from '../ui/touchpad';
 import { Wristpad } from '../ui/wristpad';
@@ -118,6 +118,7 @@ export type Script = (ow: Overworld, npc?: NpcState) => Promise<void>;
 
 export class Overworld implements Scene {
   showWorld = true;
+  touchScreen = 'bottom' as const;
   map!: MapDef;
   player!: Mover;
   npcs: NpcState[] = [];
@@ -726,46 +727,43 @@ export class Overworld implements Scene {
 
   draw(ctx: CanvasRenderingContext2D): void {
     const w = this.g.world;
-    for (const n of this.npcs) if (n.emote) this.drawEmote(ctx, w.project(n.mover.actor.x, n.mover.actor.y, 1.9), n.emote);
+    for (const n of this.npcs) if (n.emote) this.drawEmote(ctx, w.project(n.mover.actor.x, n.mover.actor.y, 2.3), n.emote);
     if (this.playerEmote) {
       this.playerEmote.t += 1 / 60;
-      this.drawEmote(ctx, w.project(this.player.actor.x, this.player.actor.y, 1.9), this.playerEmote);
+      this.drawEmote(ctx, w.project(this.player.actor.x, this.player.actor.y, 2.3), this.playerEmote);
       if (this.playerEmote.t > 1.2) this.playerEmote = null;
     }
     if (this.banner) this.drawBanner(ctx, this.banner);
-    if (this.g.top === this || !this.isBusy) {
-      this.wristpad.draw(ctx);
-      this.touchpad.draw(ctx);
-    }
+  }
+
+  /** The touch screen in the field: the Wristpad, and a d-pad once a finger is used. */
+  drawBottom(ctx: CanvasRenderingContext2D): void {
+    stripes(ctx, this.g.view.width, this.g.view.height, '#6c4a58', '#785462');
+    this.wristpad.draw(ctx);
+    if (this.g.top === this) this.touchpad.draw(ctx);
   }
 
   private drawEmote(ctx: CanvasRenderingContext2D, p: { x: number; y: number }, e: { kind: string; t: number }): void {
-    const pop = Math.min(1, e.t / 0.12);
-    const s = 34 * (0.6 + 0.4 * pop);
-    const y = p.y - 8 - Math.sin(Math.min(1, e.t / 0.2) * Math.PI) * 6;
+    const s = 42;
+    const y = p.y - (e.t < 0.1 ? 0 : e.t < 0.2 ? 12 : 6);
+    ctx.fillStyle = C.ink;
+    roundRect(ctx, p.x - s / 2, y - s, s, s, 6);
+    ctx.fill();
+    ctx.fillRect(snap(p.x) - 6, snap(y), 12, 3);
+    ctx.fillRect(snap(p.x) - 3, snap(y) + 3, 6, 3);
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 3;
-    roundRect(ctx, p.x - s / 2, y - s, s, s, 8);
+    roundRect(ctx, p.x - s / 2 + 3, y - s + 3, s - 6, s - 6, 3);
     ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(p.x - 6, y - 1.5);
-    ctx.lineTo(p.x, y + 8);
-    ctx.lineTo(p.x + 6, y - 1.5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(p.x - 5, y - 4, 10, 4);
-    outlined(ctx, e.kind, p.x, y - s * 0.22, { size: s * 0.72, align: 'center', color: e.kind === '!' ? '#e83838' : '#4878d8', stroke: '#ffffff' });
+    ctx.fillRect(snap(p.x) - 3, snap(y) - 3, 6, 6);
+    text(ctx, e.kind, p.x, y - 9, { size: 24, align: 'center', color: e.kind === '!' ? '#e03838' : '#4070d0', shadow: null });
   }
 
   private drawBanner(ctx: CanvasRenderingContext2D, b: { name: string; t: number }): void {
     const slide = b.t < 0.3 ? b.t / 0.3 : b.t > 2.6 ? Math.max(0, 1 - (b.t - 2.6) / 0.4) : 1;
-    const w = Math.max(260, b.name.length * 17 + 80);
+    const w = measure(ctx, b.name, 24) + 78;
     const x = 16;
     const y = -70 + slide * 86;
-    panel(ctx, x, y, w, 56, { r: 8, rim: '#6a5038', rimLight: '#c8a878', fill: '#f8f0dc' });
-    text(ctx, b.name, x + w / 2, y + 37, { size: 26, align: 'center', bold: true });
+    panel(ctx, x, y, w, 60, { r: 8, rim: '#6a5038', rimLight: '#c8a878', fill: '#f8f0dc' });
+    text(ctx, b.name, x + w / 2, y + 39, { size: 24, align: 'center', bold: true });
   }
 }

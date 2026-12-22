@@ -5,9 +5,11 @@ import { species } from '../data/species';
 import { displayName, evolve, movesLearnedAt, pendingEvolution, type Creature } from '../game/creature';
 import type { Game, Scene } from '../game/game';
 import { markCaught } from '../game/state';
+import { PX } from '../core/view';
 import { creatureSprite } from '../gfx/creatures';
+import { blit, whitened } from '../gfx/pixelate';
 import { say } from './dialog';
-import { stripes } from './draw';
+import { disc, stripes } from './draw';
 import { askForgetMove } from './learnmove';
 
 class EvolutionScene implements Scene {
@@ -51,39 +53,21 @@ class EvolutionScene implements Scene {
   draw(ctx: CanvasRenderingContext2D): void {
     const W = this.g.view.width;
     const H = this.g.view.height;
-    stripes(ctx, W, H, '#202838', '#283048', this.t, 40);
+    stripes(ctx, W, H, '#202838', '#283048', this.t);
     // Rays.
     if (this.phase === 'morph') {
-      ctx.save();
-      ctx.translate(W / 2, H * 0.45);
-      ctx.rotate(this.t * 0.6);
-      ctx.fillStyle = 'rgba(255,240,200,0.08)';
-      for (let i = 0; i < 12; i++) {
-        ctx.rotate(Math.PI / 6);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(W, -60);
-        ctx.lineTo(W, 60);
-        ctx.fill();
+      const beat = Math.floor(this.t * 8) % 6;
+      for (let i = 5; i >= 0; i--) {
+        ctx.fillStyle = (i + beat) % 2 ? '#34406c' : '#46588c';
+        disc(ctx, W / 2, H * 0.42, 90 + i * 60);
       }
-      ctx.restore();
     }
-    const size = 300;
+    const size = 288;
     const id = this.form ? this.to : this.from;
     const img = creatureSprite(id, size * this.g.view.scale, { shiny: this.shiny });
-    const x = W / 2 - size / 2;
-    const y = H * 0.45 - size * 0.6;
-    if (this.white > 0) {
-      const c = document.createElement('canvas');
-      c.width = img.width;
-      c.height = img.height;
-      const k = c.getContext('2d')!;
-      k.drawImage(img, 0, 0);
-      k.globalCompositeOperation = 'source-atop';
-      k.fillStyle = `rgba(255,255,255,${this.white})`;
-      k.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(c, x, y, size, size);
-    } else ctx.drawImage(img, x, y, size, size);
+    const x = W / 2 - (img.width / 2) * PX;
+    const y = H * 0.42 - img.height * 0.55 * PX;
+    blit(ctx, this.white > 0 ? whitened(img, this.white) : img, x, y);
   }
 }
 

@@ -3,8 +3,10 @@ import { audio } from '../audio/audio';
 import { DEX_ORDER, type Species } from '../data/species';
 import { TYPE_COLORS } from '../data/types';
 import type { Game } from '../game/game';
+import { PX } from '../core/view';
+import { mix } from '../gfx/paint';
 import { drawCreature } from '../gfx/creatures';
-import { C, outlined, panel, pouchIcon, roundRect, text, typeBadge, wrap } from './draw';
+import { C, disc, outlined, panel, pouchIcon, roundRect, snap, text, typeBadge, wrap } from './draw';
 import { backdrop, blitCreature, blitSilhouette, drawClose, header, ListView, MenuScene, rowHighlight, wantsClose, type Rect } from './list';
 
 export function openDex(g: Game): Promise<void> {
@@ -72,38 +74,20 @@ class Dex extends MenuScene {
     // Left: a preview of the selection on a glassy screen.
     const l = L.left;
     panel(ctx, l.x, l.y, l.w, l.h, { r: 18, rim: '#5a2a2a', rimLight: '#e08888', fill: '#d8eef4' });
-    ctx.save();
-    roundRect(ctx, l.x + 6, l.y + 6, l.w - 12, l.h - 12, 14);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(80,140,170,0.15)';
-    ctx.lineWidth = 2;
-    for (let x = l.x; x < l.x + l.w; x += 24) {
-      ctx.beginPath();
-      ctx.moveTo(x, l.y);
-      ctx.lineTo(x, l.y + l.h);
-      ctx.stroke();
-    }
-    for (let y = l.y; y < l.y + l.h; y += 24) {
-      ctx.beginPath();
-      ctx.moveTo(l.x, y);
-      ctx.lineTo(l.x + l.w, y);
-      ctx.stroke();
-    }
-    ctx.restore();
+    ctx.fillStyle = '#c0dce0';
+    for (let y = l.y + 24; y < l.y + l.h - 12; y += 24) for (let x = l.x + 24; x < l.x + l.w - 12; x += 24) ctx.fillRect(snap(x), snap(y), PX, PX);
     const size = Math.min(l.w - 80, l.h - 170, 300);
     const floor = l.y + 40 + size;
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.beginPath();
-    ctx.ellipse(l.x + l.w / 2, floor - 6, size * 0.36, size * 0.08, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = 'rgba(40,20,50,0.25)';
+    disc(ctx, l.x + l.w / 2, floor - 6, size * 0.36, size * 0.07);
     if (seen(g, s)) drawCreature(ctx, s.id, l.x + l.w / 2, floor, size, { t: this.t });
     else outlined(ctx, '?', l.x + l.w / 2, floor - size * 0.3, { size: size * 0.45, align: 'center', color: '#a8c0cc', stroke: '#6a8a98' });
     text(ctx, `No.${String(s.num).padStart(3, '0')}  ${seen(g, s) ? s.name : '-----'}`, l.x + l.w / 2, floor + 44, { size: 28, align: 'center', bold: true });
     if (seen(g, s)) {
-      let x = l.x + l.w / 2 - (s.types.length * 96 - 10) / 2;
+      let x = l.x + l.w / 2 - (s.types.length * 108 - 6) / 2;
       for (const t of s.types) {
         typeBadge(ctx, t, x, floor + 62, 86, 26);
-        x += 96;
+        x += 108;
       }
     }
 
@@ -173,22 +157,21 @@ class DexPage extends MenuScene<number> {
     const size = Math.min(pw * 0.38, ph - 120, 360);
     const cx = px + 40 + size / 2;
     const floor = py + 40 + size;
-    const grad = ctx.createRadialGradient(cx, floor - size / 2, 10, cx, floor - size / 2, size * 0.7);
-    grad.addColorStop(0, light);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(px + 10, py + 10, size + 60, size + 50);
+    ctx.fillStyle = mix(light, C.paper, 0.6);
+    disc(ctx, cx, floor - size * 0.45, size * 0.52);
+    ctx.fillStyle = mix(light, C.paper, 0.35);
+    disc(ctx, cx, floor - size * 0.45, size * 0.4);
     drawCreature(ctx, s.id, cx, floor, size, { t: this.t });
 
     const tx = px + size + 90;
     const tw = pw - size - 120;
     text(ctx, `No.${String(s.num).padStart(3, '0')}`, tx, py + 56, { size: 24, color: '#7a7a88' });
-    text(ctx, s.name, tx + 100, py + 56, { size: 34, bold: true });
+    text(ctx, s.name, tx + 99, py + 56, { size: 24 });
     text(ctx, have ? `The ${s.category} Pocklet` : 'The ????? Pocklet', tx, py + 98, { size: 23 });
     let bx = tx;
     for (const t of s.types) {
       typeBadge(ctx, t, bx, py + 116, 96, 30);
-      bx += 106;
+      bx += 108;
     }
     text(ctx, `HT  ${have ? `${s.height.toFixed(1)} m` : '??? m'}`, tx, py + 190, { size: 23 });
     text(ctx, `WT  ${have ? `${s.weight.toFixed(1)} kg` : '??? kg'}`, tx + Math.min(240, tw / 2), py + 190, { size: 23 });

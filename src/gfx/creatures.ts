@@ -1,8 +1,10 @@
 /**
- * Creature sprites: vector art from creature-art.ts drawn at any size.
+ * Creature sprites: the drawings in creature-art.ts reduced to paletted pixel art.
  */
 import { DESIGNS, type Design } from './creature-art';
+import { PX } from '../core/view';
 import { Painter, hueShift } from './paint';
+import { blit, pixelate } from './pixelate';
 
 export interface CreatureOpts {
   back?: boolean;
@@ -40,21 +42,12 @@ function palette(id: string, d: Design, shiny: boolean): Record<string, string> 
   return pal;
 }
 
-/**
- * Draws a creature into a size x size box whose bottom-centre is (x, y).
- * Front views face left; `back` shows it from behind, facing up-right.
- */
-export function drawCreature(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size: number, opts: CreatureOpts = {}): void {
+/** The smooth original: a size x size box whose bottom-centre is (x, y). */
+function drawVector(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size: number, opts: CreatureOpts): void {
   const d = design(id);
   const k = size / 100;
   ctx.save();
   ctx.translate(x, y);
-  if (opts.t !== undefined) {
-    // Breathing: a gentle squash anchored at the feet; floaters bob instead.
-    const ph = Math.sin(opts.t * 2.6);
-    if (d.float) ctx.translate(0, -size * (0.03 + 0.025 * ph));
-    else ctx.scale(1 - 0.008 * ph, 1 + 0.018 * ph);
-  }
   ctx.scale(k, k);
   ctx.translate(-50, -100);
   if (opts.back) {
@@ -69,22 +62,26 @@ export function drawCreature(ctx: CanvasRenderingContext2D, id: string, x: numbe
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
 
-/** Cached raster of drawCreature, `px` pixels square (rounded up to a multiple of 16). */
+/** The creature as a pixel sprite, `px` screen pixels square. Front views face left. */
 export function creatureSprite(id: string, px: number, opts: { back?: boolean; shiny?: boolean } = {}): HTMLCanvasElement {
-  const size = Math.max(16, Math.ceil(px / 16) * 16);
+  const size = Math.max(12, Math.round(px));
   const key = `${id}|${size}|${opts.back ? 1 : 0}|${opts.shiny ? 1 : 0}`;
   let c = spriteCache.get(key);
   if (!c) {
     if (spriteCache.size > 256) spriteCache.clear();
-    c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    // A little inset so outlines and stray tips stay inside the canvas.
-    const inner = size * 0.92;
-    drawCreature(c.getContext('2d')!, id, size / 2, size - size * 0.04, inner, opts);
+    c = pixelate(size, size, (v) => drawVector(v, id, size / 2, size * 0.96, size * 0.92, opts));
     spriteCache.set(key, c);
   }
   return c;
+}
+
+/** Draws the sprite with its bottom-centre at (x, y), `size` logical units square. */
+export function drawCreature(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size: number, opts: CreatureOpts = {}): void {
+  // Idle motion moves in whole pixels: floaters drift, the rest take a small hop.
+  let dy = 0;
+  if (opts.t !== undefined) dy = design(id).float ? Math.round(Math.sin(opts.t * 2.6) * 2 - 2) : Math.floor(opts.t * 2) % 2;
+  const img = creatureSprite(id, size / PX, opts);
+  blit(ctx, img, x - (img.width / 2) * PX, y - (img.height - dy) * PX);
 }
 
 /** A representative main colour for UI accents. */

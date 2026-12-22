@@ -6,6 +6,8 @@
  * for as long as it stays down, and `repeat` fires on press and then every
  * few frames while held (for scrolling lists).
  */
+import type { ScreenId } from './view';
+
 export type Button = 'up' | 'down' | 'left' | 'right' | 'a' | 'b' | 'x' | 'y' | 'start' | 'select' | 'run';
 
 const BUTTONS: Button[] = ['up', 'down', 'left', 'right', 'a', 'b', 'x', 'y', 'start', 'select', 'run'];
@@ -28,6 +30,8 @@ export interface Touch {
   /** Pointer position in logical UI units (see View). */
   x: number;
   y: number;
+  /** Which screen the pointer is on. */
+  screen: ScreenId;
   down: boolean;
   /** Went down this frame. */
   pressed: boolean;
@@ -39,7 +43,9 @@ export class Input {
   readonly held: Record<Button, boolean>;
   readonly pressed: Record<Button, boolean>;
   readonly repeat: Record<Button, boolean>;
-  readonly touch: Touch = { x: 0, y: 0, down: false, pressed: false, released: false };
+  readonly touch: Touch = { x: 0, y: 0, screen: 'bottom', down: false, pressed: false, released: false };
+  /** The screen whose controls respond to taps; set by the game from the active scene. */
+  touchScreen: ScreenId = 'bottom';
   /** Set when any input happened this frame; used to unlock audio and wake the title. */
   any = false;
   /** A finger (not a mouse) has touched the screen, so on-screen controls are wanted. */
@@ -51,11 +57,11 @@ export class Input {
   private touchDownLatch = false;
   private prev: Record<Button, boolean>;
   private holdFrames: Record<Button, number>;
-  private touchRaw = { x: 0, y: 0, down: false };
+  private touchRaw = { x: 0, y: 0, screen: 'bottom' as ScreenId, down: false };
   private touchPrev = false;
   private sawInput = false;
 
-  constructor(surface: HTMLCanvasElement, toLogical: (cssX: number, cssY: number) => { x: number; y: number }) {
+  constructor(surface: HTMLCanvasElement, toLogical: (cssX: number, cssY: number) => { x: number; y: number; screen: ScreenId }) {
     const blank = () => Object.fromEntries(BUTTONS.map((b) => [b, false])) as Record<Button, boolean>;
     this.held = blank();
     this.pressed = blank();
@@ -87,6 +93,7 @@ export class Input {
       const p = toLogical(e.clientX - r.left, e.clientY - r.top);
       this.touchRaw.x = p.x;
       this.touchRaw.y = p.y;
+      this.touchRaw.screen = p.screen;
     };
     surface.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -152,6 +159,7 @@ export class Input {
     const t = this.touch;
     t.x = this.touchRaw.x;
     t.y = this.touchRaw.y;
+    t.screen = this.touchRaw.screen;
     // A tap that went down and up between two frames reads as a press now and a
     // release on the next frame (when the raw state is already up).
     const was = this.touchPrev;
@@ -183,12 +191,12 @@ export class Input {
   /** A tap that went down and came up inside the rectangle. */
   tapped(x: number, y: number, w: number, h: number): boolean {
     const t = this.touch;
-    return t.released && t.x >= x && t.x < x + w && t.y >= y && t.y < y + h;
+    return t.released && t.screen === this.touchScreen && t.x >= x && t.x < x + w && t.y >= y && t.y < y + h;
   }
 
   /** The finger is down inside the rectangle (for pressed-button visuals). */
   touching(x: number, y: number, w: number, h: number): boolean {
     const t = this.touch;
-    return t.down && t.x >= x && t.x < x + w && t.y >= y && t.y < y + h;
+    return t.down && t.screen === this.touchScreen && t.x >= x && t.x < x + w && t.y >= y && t.y < y + h;
   }
 }

@@ -5,9 +5,10 @@ import { expForLevel, species } from '../data/species';
 import { TYPE_COLORS } from '../data/types';
 import { calcStats, displayName, maxHp, type Creature } from '../game/creature';
 import type { Game } from '../game/game';
+import { mix } from '../gfx/paint';
 import { drawCreature } from '../gfx/creatures';
-import { C, bar, hpBar, outlined, panel, roundRect, statusBadge, text, typeBadge, wrap } from './draw';
-import { backdrop, btnState, chevron, drawClose, MenuScene, rowHighlight, tappedRect, wantsClose, type Rect } from './list';
+import { arrow, bar, C, disc, hpBar, outlined, panel, roundRect, statusBadge, text, typeBadge, wrap } from './draw';
+import { backdrop, btnState, drawClose, MenuScene, rowHighlight, tappedRect, wantsClose, type Rect } from './list';
 
 const PAGES = ['INFO', 'SKILLS', 'MOVES'] as const;
 
@@ -137,36 +138,24 @@ class Summary extends MenuScene {
     text(ctx, `Lv${c.level}`, l.x + l.w - 24, l.y + 46, { size: 24, align: 'right' });
     const size = this.spriteSize(l);
     const floorY = l.y + 60 + size;
-    const grad = ctx.createRadialGradient(l.x + l.w / 2, floorY - size * 0.45, 10, l.x + l.w / 2, floorY - size * 0.45, size * 0.7);
-    grad.addColorStop(0, light);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(l.x + 8, l.y + 56, l.w - 16, size + 10);
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.beginPath();
-    ctx.ellipse(l.x + l.w / 2, floorY - 6, size * 0.38, size * 0.08, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const pop = Math.min(1, (this.t - this.born) / 0.18);
-    ctx.save();
-    ctx.translate(l.x + l.w / 2, floorY);
-    ctx.scale(pop, pop);
-    drawCreature(ctx, c.species, 0, 0, size, { shiny: c.shiny, t: this.t });
-    ctx.restore();
+    ctx.fillStyle = mix(light, C.paper, 0.6);
+    disc(ctx, l.x + l.w / 2, floorY - size * 0.45, size * 0.52);
+    ctx.fillStyle = mix(light, C.paper, 0.35);
+    disc(ctx, l.x + l.w / 2, floorY - size * 0.45, size * 0.4);
+    ctx.fillStyle = 'rgba(40,20,50,0.25)';
+    disc(ctx, l.x + l.w / 2, floorY - 6, size * 0.36, size * 0.07);
+    drawCreature(ctx, c.species, l.x + l.w / 2, floorY, size, { shiny: c.shiny, t: this.t - this.born });
     if (c.shiny) outlined(ctx, '★', l.x + 30, l.y + 90, { size: 26, color: '#f8d048' });
     if (this.party.length > 1) {
       for (const [r, up] of [[L.prev, true], [L.next, false]] as [Rect, boolean][]) {
-        ctx.save();
-        ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
-        ctx.rotate(up ? -Math.PI / 2 : Math.PI / 2);
-        chevron(ctx, 0, 0, true, this.t, btnState(g, r) ? '#c03030' : C.accent);
-        ctx.restore();
+        arrow(ctx, r.x + r.w / 2, r.y + r.h / 2, up ? 2 : 0, 5, btnState(g, r) ? '#c03030' : C.accent);
       }
     }
     let y = floorY + 30;
     let bx = l.x + 26;
     for (const t of sp.types) {
       typeBadge(ctx, t, bx, y - 18, 86, 26);
-      bx += 96;
+      bx += 108;
     }
     if (c.hp <= 0) statusBadge(ctx, 'fnt', l.x + l.w - 74, y - 16, 22);
     else if (c.status) statusBadge(ctx, c.status, l.x + l.w - 74, y - 16, 22);
@@ -255,7 +244,7 @@ class Summary extends MenuScene {
       const m = moveData(c.moves[i].id);
       if (i === this.moveSel) rowHighlight(ctx, row.x + 10, row.y, row.w - 20, row.h);
       typeBadge(ctx, m.type, row.x + 26, row.y + row.h / 2 - 14, 90, 28);
-      text(ctx, m.name, row.x + 132, row.y + row.h / 2 + 9, { size: 25, bold: true });
+      text(ctx, m.name, row.x + 141, row.y + row.h / 2 + 9, { size: 25, bold: true });
       const pp = c.moves[i].pp;
       text(ctx, `PP ${pp}/${m.pp}`, row.x + row.w - 30, row.y + row.h / 2 + 9, { size: 22, align: 'right', color: pp === 0 ? '#d04040' : C.ink });
     });

@@ -7,8 +7,8 @@ export interface Options {
   textSpeed: 0 | 1 | 2;
   music: number;
   sfx: number;
-  /** Index into RESOLUTIONS. */
-  resolution: number;
+  /** Screen arrangement: index into LAYOUTS. */
+  layout: number;
   animations: boolean;
 }
 
@@ -44,7 +44,7 @@ const KEY = 'pockets-with-stuff/save';
 const OPTIONS_KEY = 'pockets-with-stuff/options';
 
 export function defaultOptions(): Options {
-  return { textSpeed: 1, music: 0.7, sfx: 0.8, resolution: 0, animations: true };
+  return { textSpeed: 1, music: 0.7, sfx: 0.8, layout: 0, animations: true };
 }
 
 export function newSave(name: string, rival: string, options: Options): SaveData {

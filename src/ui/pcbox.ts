@@ -4,7 +4,7 @@ import { species } from '../data/species';
 import { displayName, maxHp, type Creature } from '../game/creature';
 import type { Game } from '../game/game';
 import { say, yesNo } from './dialog';
-import { C, hpBar, panel, roundRect, text, typeBadge } from './draw';
+import { C, hpBar, panel, ring, roundRect, text, typeBadge } from './draw';
 import { backdrop, blitCreature, drawClose, header, MenuScene, tappedRect, wantsClose, type Rect } from './list';
 import { openParty } from './party';
 import { openSummary } from './summary';
@@ -58,8 +58,8 @@ class BoxScreen extends MenuScene {
     const leftW = Math.min(380, W * 0.36);
     const left: Rect = { x: 16, y: topY, w: leftW, h: H - topY - 16 };
     const grid: Rect = { x: leftW + 32, y: topY, w: W - leftW - 48, h: H - topY - 16 };
-    const cols = 6;
-    const cell = Math.min((grid.w - 40) / cols, 130);
+    const cols = 5;
+    const cell = Math.floor(Math.min((grid.w - 40) / cols, 130) / 3) * 3;
     const rows = Math.max(1, Math.floor((grid.h - 40) / cell));
     return { left, grid, cols, rows, cell };
   }
@@ -142,7 +142,7 @@ class BoxScreen extends MenuScene {
       let bx = l.x + 26;
       for (const t of sp.types) {
         typeBadge(ctx, t, bx, l.y + size + 92, 86, 26);
-        bx += 96;
+        bx += 108;
       }
       if (l.y + size + 150 < l.y + l.h) hpBar(ctx, l.x + 26, l.y + size + 140, l.w - 90, c.hp / maxHp(c), 11);
     }
@@ -158,10 +158,7 @@ class BoxScreen extends MenuScene {
       const m = this.box[k];
       if (!m) continue;
       if (k === this.sel) {
-        ctx.strokeStyle = C.select;
-        ctx.lineWidth = 4;
-        roundRect(ctx, cell.x + 4, cell.y + 4, cell.w - 8, cell.h - 8, 12);
-        ctx.stroke();
+        ring(ctx, cell.x + 4, cell.y + 4, cell.w - 8, cell.h - 8, 12, C.select, 2);
       }
       const bob = k === this.sel ? Math.abs(Math.sin(this.t * 6)) * 4 : 0;
       blitCreature(g, ctx, m.species, cell.x + cell.w / 2, cell.y + cell.h - 10 - bob, cell.w * 0.8, { shiny: m.shiny });

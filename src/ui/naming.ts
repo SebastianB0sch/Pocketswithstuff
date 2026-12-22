@@ -1,13 +1,13 @@
 /** On-screen keyboard for names; physical keyboards can type directly. */
 import { audio } from '../audio/audio';
 import type { Game, Scene } from '../game/game';
-import { drawTrainerPortrait, LOOKS } from '../gfx/characters';
 import { button, C, panel, stripes, text } from './draw';
 
 const MAX = 10;
 const ROWS = ['ABCDEFGHIJ', 'KLMNOPQRST', 'UVWXYZ.-\' ', 'abcdefghij', 'klmnopqrst', 'uvwxyz!?&♪'];
 
 class NamingScene implements Scene {
+  screen = 'bottom' as const;
   opaque = true;
   private name = '';
   private cx = 0;
@@ -18,7 +18,6 @@ class NamingScene implements Scene {
   constructor(
     private g: Game,
     private title: string,
-    private look: string,
     private fallback: string,
   ) {
     window.addEventListener('keydown', this.onKey);
@@ -65,8 +64,8 @@ class NamingScene implements Scene {
   private layout(): { x: number; y: number; k: number } {
     const W = this.g.view.width;
     const H = this.g.view.height;
-    const k = 52;
-    return { x: (W - k * 10) / 2 + 80, y: Math.max(190, H * 0.36), k };
+    const k = 66;
+    return { x: (W - k * 10) / 2, y: H * 0.27, k };
   }
 
   update(dt: number): void {
@@ -91,16 +90,15 @@ class NamingScene implements Scene {
   draw(ctx: CanvasRenderingContext2D): void {
     const W = this.g.view.width;
     const H = this.g.view.height;
-    stripes(ctx, W, H, '#5878c0', '#6888d0', this.t, 36);
+    stripes(ctx, W, H, '#5878c0', '#6888d0', this.t);
     const { x, y, k } = this.layout();
-    drawTrainerPortrait(ctx, LOOKS[this.look], x - 150, y + 260, 250);
     panel(ctx, x - 20, 40, k * 10 + 40, 120, { r: 14 });
     text(ctx, this.title, x, 82, { size: 24, bold: true });
     const shown = this.name + (Math.floor(this.t * 2) % 2 ? '_' : ' ');
-    text(ctx, shown, x, 132, { size: 36, bold: true });
+    text(ctx, shown, x, 134, { size: 36, bold: true });
     for (let i = 0; i < MAX; i++) {
       ctx.fillStyle = i < this.name.length ? C.ink : '#b8bcc8';
-      ctx.fillRect(x + i * 26, 142, 20, 3);
+      ctx.fillRect(x + i * 33, 144, 27, 3);
     }
     ROWS.forEach((row, r) =>
       [...row].forEach((ch, c) => {
@@ -116,6 +114,6 @@ class NamingScene implements Scene {
   }
 }
 
-export function enterName(g: Game, title: string, look: string, fallback: string): Promise<string> {
-  return g.run<string>(new NamingScene(g, title, look, fallback));
+export function enterName(g: Game, title: string, fallback: string): Promise<string> {
+  return g.run<string>(new NamingScene(g, title, fallback));
 }

@@ -1,9 +1,9 @@
-/** Options: text speed, volumes, render resolution, battle animations. */
+/** Options: text speed, volumes, screen arrangement, battle animations. */
 import { audio } from '../audio/audio';
-import { RESOLUTIONS } from '../core/view';
+import { LAYOUTS } from '../core/view';
 import type { Game } from '../game/game';
 import { loadOptions, writeOptions, type Options, type SaveData } from '../game/state';
-import { button, panel, roundRect, text } from './draw';
+import { arrow, bar, button, panel, roundRect, text } from './draw';
 import { backdrop, btnState, drawClose, header, MenuScene, rowHighlight, tappedRect, wantsClose, type Rect } from './list';
 
 /**
@@ -16,10 +16,10 @@ export function openOptions(g: Game, options?: Options): Promise<void> {
   return new OptionsScreen(g, o).open();
 }
 
-/** Applies volume and resolution settings (also call this at boot). */
+/** Applies volume and screen settings (also call this at boot). */
 export function applyOptions(g: Game, o: Options): void {
   audio.setVolumes(o.music, o.sfx);
-  if (g.view.resolution !== o.resolution) g.view.setResolution(o.resolution);
+  if (g.view.layout !== o.layout) g.view.setLayout(o.layout);
 }
 
 interface Row {
@@ -55,11 +55,11 @@ class OptionsScreen extends MenuScene {
       { label: 'Music', ...vol('music') },
       { label: 'Sound', ...vol('sfx') },
       {
-        label: 'Resolution',
-        value: () => RESOLUTIONS[o.resolution].label,
+        label: 'Screens',
+        value: () => LAYOUTS[o.layout] ?? LAYOUTS[0],
         change: (d) => {
-          o.resolution = (o.resolution + d + RESOLUTIONS.length) % RESOLUTIONS.length;
-          g.view.setResolution(o.resolution);
+          o.layout = (o.layout + d + LAYOUTS.length) % LAYOUTS.length;
+          g.view.setLayout(o.layout);
         },
       },
       { label: 'Battle Scene', value: () => (o.animations ? 'On' : 'Off'), change: () => (o.animations = !o.animations) },
@@ -138,38 +138,24 @@ class OptionsScreen extends MenuScene {
       if (i === this.sel) rowHighlight(ctx, r.x, r.y, r.w, r.h);
       text(ctx, row.label, r.x + 24, r.y + r.h / 2 + 9, { size: 26 });
       const a = this.arrows(r);
-      for (const [rect, dir] of [[a.left, -1], [a.right, 1]] as [Rect, number][]) {
-        const pressed = g.input.touching(rect.x, rect.y, rect.w, rect.h);
-        ctx.fillStyle = pressed ? '#c86030' : '#e07a40';
-        roundRect(ctx, rect.x + 8, rect.y + 6, rect.w - 16, rect.h - 12, 8);
+      for (const [rect, dir] of [[a.left, 2], [a.right, 0]] as [Rect, 0 | 2][]) {
+        ctx.fillStyle = g.input.touching(rect.x, rect.y, rect.w, rect.h) ? '#b05028' : '#e07a40';
+        roundRect(ctx, rect.x + 8, rect.y + 8, rect.w - 16, rect.h - 16, 6);
         ctx.fill();
-        const cx = rect.x + rect.w / 2;
-        const cy = rect.y + rect.h / 2;
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(cx + dir * 8, cy);
-        ctx.lineTo(cx - dir * 6, cy - 10);
-        ctx.lineTo(cx - dir * 6, cy + 10);
-        ctx.closePath();
-        ctx.fill();
+        arrow(ctx, rect.x + rect.w / 2, rect.y + rect.h / 2, dir, 4, '#ffffff');
       }
       const vx0 = a.left.x + a.left.w + 10;
       const vx1 = a.right.x - 10;
       if (row.slider) {
         const f = row.slider();
         const by = r.y + r.h / 2 - 6;
-        ctx.fillStyle = '#d8d8e0';
-        roundRect(ctx, vx0, by, vx1 - vx0 - 54, 12, 6);
-        ctx.fill();
-        ctx.fillStyle = '#58a8e0';
-        roundRect(ctx, vx0, by, Math.max(12, (vx1 - vx0 - 54) * f), 12, 6);
-        ctx.fill();
+        bar(ctx, vx0, by, vx1 - vx0 - 54, 15, f, '#58a8e0');
         text(ctx, row.value(), vx1, r.y + r.h / 2 + 9, { size: 24, align: 'right', bold: true });
       } else {
         text(ctx, row.value(), (vx0 + vx1) / 2, r.y + r.h / 2 + 9, { size: 26, align: 'center', bold: true });
       }
     });
-    text(ctx, resolutionNote(this.o), p.x + p.w / 2, L.rows[L.rows.length - 1].y + rowH(L) + 26, { size: 18, align: 'center', color: '#8a8a98' });
+    text(ctx, layoutNote(this.o), p.x + p.w / 2, L.rows[L.rows.length - 1].y + rowH(L) + 26, { size: 18, align: 'center', color: '#8a8a98' });
     button(ctx, L.close.x, L.close.y, L.close.w, L.close.h, 'Done', {
       state: btnState(g, L.close, this.sel === this.rows.length),
       color: '#58b868',
@@ -183,6 +169,6 @@ function rowH(L: { rows: Rect[] }): number {
   return L.rows[0].h;
 }
 
-function resolutionNote(o: Options): string {
-  return o.resolution === 0 ? 'Native renders at your display\'s full resolution (capped at 8K).' : `Renders at ${RESOLUTIONS[o.resolution].label} and scales to fit.`;
+function layoutNote(o: Options): string {
+  return ['Arranges the two screens to suit the window.', 'Top screen above, touch screen below.', 'Top screen left, touch screen right.'][o.layout] ?? '';
 }

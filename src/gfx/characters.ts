@@ -4,6 +4,8 @@
  *
  * Drawn in a design box 100 units tall with the feet at (50, 100).
  */
+import { PX } from '../core/view';
+import { blit, pixelate } from './pixelate';
 import { OUTLINE_INK, Painter, ell, mix, svg } from './paint';
 
 export type Facing = 'down' | 'up' | 'left' | 'right';
@@ -26,11 +28,11 @@ export interface Look {
 const SKIN = { light: '#fcdcc0', mid: '#eebc94', tan: '#c88c64', deep: '#8a5a3c' };
 
 export const LOOKS: Record<string, Look> = {
-  player: { skin: SKIN.light, hair: '#3a2a24', hairStyle: 'short', top: '#2a3a6a', bottom: '#3a3a48', shoes: '#c03030', hat: { kind: 'beanie', color: '#d8383a' }, extra: 'scarf', extraColor: '#f6f6f2' },
+  player: { skin: SKIN.light, hair: '#3a2a24', hairStyle: 'short', top: '#e0a83c', bottom: '#4c5a78', shoes: '#8a5034', hat: { kind: 'beanie', color: '#2f9088' }, extra: 'scarf', extraColor: '#e8785c' },
   rival: { skin: SKIN.light, hair: '#f2b030', hairStyle: 'spiky', top: '#4aa04a', bottom: '#2e3a4a', shoes: '#e88a2a', extra: 'scarf', extraColor: '#f08a30' },
   professor: { skin: SKIN.mid, hair: '#b8b8c0', hairStyle: 'short', top: '#6a5a4a', bottom: '#4a4038', shoes: '#3a2a20', extra: 'labcoat', extraColor: '#f6f6f4', beard: '#c8c8d0' },
   mom: { skin: SKIN.light, hair: '#8a4a2a', hairStyle: 'bun', top: '#f0a0a8', bottom: '#5a6a9a', shoes: '#6a4a3a', extra: 'apron', extraColor: '#fff8e8' },
-  nurse: { skin: SKIN.light, hair: '#f08ab0', hairStyle: 'pony', top: '#f8f0f4', bottom: '#f8f0f4', shoes: '#f0f0f0', hat: { kind: 'nurse', color: '#ffffff' }, dress: true },
+  nurse: { skin: SKIN.light, hair: '#6a4a8a', hairStyle: 'bun', top: '#5cb0a0', bottom: '#5cb0a0', shoes: '#4a5a68', extra: 'apron', extraColor: '#fff4dc', dress: true },
   clerk: { skin: SKIN.mid, hair: '#2a2a3a', hairStyle: 'short', top: '#4a8ac8', bottom: '#3a3a4a', shoes: '#2a2a2a', extra: 'apron', extraColor: '#3a6a3a' },
   youngster: { skin: SKIN.mid, hair: '#3a2a1a', hairStyle: 'short', top: '#f0d040', bottom: '#3a5ab0', shoes: '#e04040', hat: { kind: 'cap', color: '#e04040' } },
   lass: { skin: SKIN.light, hair: '#f0d070', hairStyle: 'long', top: '#e86a8a', bottom: '#e86a8a', shoes: '#8a3a5a', dress: true },
@@ -448,7 +450,17 @@ export function drawCharacter(ctx: CanvasRenderingContext2D, look: Look, facing:
   render(ctx, look, { facing, step, portrait: false }, x, y, h);
 }
 
+const portraits = new Map<string, HTMLCanvasElement>();
+
 /** Larger battle-intro pose: front view, or from behind (`back`) for the player. */
 export function drawTrainerPortrait(ctx: CanvasRenderingContext2D, look: Look, x: number, y: number, h: number, back = false): void {
-  render(ctx, look, { facing: back ? 'up' : 'down', step: 0, portrait: true }, x, y, h);
+  const px = Math.round(h / PX);
+  const w = Math.round(px * 0.7);
+  const key = `${JSON.stringify(look)}|${px}|${back}`;
+  let img = portraits.get(key);
+  if (!img) {
+    img = pixelate(w, px + 2, (c) => render(c, look, { facing: back ? 'up' : 'down', step: 0, portrait: true }, w / 2, px, px));
+    portraits.set(key, img);
+  }
+  blit(ctx, img, x - (w / 2) * PX, y - px * PX);
 }

@@ -1,10 +1,11 @@
 /** The bottom-of-screen text box, with typewriter text and an optional choice list. */
 import { audio } from '../audio/audio';
+import type { ScreenId } from '../core/view';
 import type { Game, Scene } from '../game/game';
-import { C, cursor, measure, moreArrow, panel, text, wrap } from './draw';
+import { C, cursor, measure, moreArrow, panel, roundRect, text, wrap } from './draw';
 
-const SIZE = 25;
-const LINE = 36;
+const SIZE = 24;
+const LINE = 39;
 const SPEEDS = [35, 70, 160];
 
 export interface DialogOptions {
@@ -19,13 +20,15 @@ export interface DialogOptions {
 }
 
 export function dialogBox(g: Game): { x: number; y: number; w: number; h: number } {
-  const w = Math.min(g.view.width - 32, 940);
-  const h = 128;
-  return { x: (g.view.width - w) / 2, y: g.view.height - h - 14, w, h };
+  const w = g.view.width - 18;
+  const h = 132;
+  return { x: (g.view.width - w) / 2, y: g.view.height - h - 9, w, h };
 }
 
 export class Dialog implements Scene {
   showWorld = true;
+  /** On the same screen as whatever opened it. */
+  screen: ScreenId;
   private pages: string[][] = [];
   private page = 0;
   private shown = 0;
@@ -39,6 +42,7 @@ export class Dialog implements Scene {
     msg: string,
     private opts: DialogOptions = {},
   ) {
+    this.screen = g.top?.screen ?? 'top';
     const box = dialogBox(g);
     const lines = wrap(g.view.ctx, msg, box.w - 64, SIZE);
     for (let i = 0; i < lines.length; i += 2) this.pages.push(lines.slice(i, i + 2));
@@ -115,12 +119,15 @@ export class Dialog implements Scene {
   draw(ctx: CanvasRenderingContext2D): void {
     const box = dialogBox(this.g);
     if (this.opts.speaker) {
-      panel(ctx, box.x + 16, box.y - 34, Math.max(120, this.opts.speaker.length * 14 + 40), 44, { r: 8, rim: C.frame });
-      text(ctx, this.opts.speaker, box.x + 34, box.y - 5, { size: 20, bold: true });
+      const w = measure(ctx, this.opts.speaker, 20) + 36;
+      ctx.fillStyle = C.frame;
+      roundRect(ctx, box.x + 18, box.y - 33, w, 42, 9);
+      ctx.fill();
+      text(ctx, this.opts.speaker, box.x + 36, box.y - 6, { size: 20, color: '#ffe8b0', shadow: '#1c1628' });
     }
     panel(ctx, box.x, box.y, box.w, box.h, { r: 12 });
     const visible = this.pageText.slice(0, Math.floor(this.shown)).split('\n');
-    visible.forEach((line, i) => text(ctx, line, box.x + 32, box.y + 50 + i * LINE, { size: SIZE }));
+    visible.forEach((line, i) => text(ctx, line, box.x + 32, box.y + 57 + i * LINE, { size: SIZE }));
     const done = this.shown >= this.pageText.length;
     if (done && !this.choosing && this.opts.auto === undefined) moreArrow(ctx, box.x + box.w - 36, box.y + box.h - 30, this.t);
     if (this.choosing && this.opts.choices) {

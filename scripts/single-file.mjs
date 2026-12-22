@@ -1,7 +1,7 @@
 /**
  * Turns the Vite build in dist/ into one self-contained HTML file
- * (dist/pockets-with-stuff.html): the script and styles are inlined and the two
- * fonts load from Google Fonts instead of bundled files. Run after `vite build`.
+ * (dist/pockets-with-stuff.html): the script, the styles and the pixel font are all
+ * inlined, so the page needs no network. Run after `vite build`.
  *
  *   node scripts/single-file.mjs [distDir] [--fragment]
  *
@@ -23,17 +23,14 @@ const css = files
   .filter((f) => f.endsWith('.css'))
   .map((f) => readFileSync(join(assets, f), 'utf8'))
   .join('\n')
-  // The bundled @font-face rules point at files that are not shipped here.
-  .replace(/@font-face\s*{[^}]*}/g, '');
+  // Embed the font files; WOFF2 alone covers every browser that can run the game.
+  .replace(/,\s*url\([^)]*\.woff\)\s*format\([^)]*\)/g, '')
+  .replace(/url\(["']?[^)"']*?([^/)"']+\.woff2)["']?\)/g, (_, f) => `url(data:font/woff2;base64,${readFileSync(join(assets, f)).toString('base64')})`);
 
-const fonts = 'https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=Pixelify+Sans:wght@700&display=swap';
-const body = `<div id="game"><canvas id="world"></canvas><canvas id="ui"></canvas></div>
+const body = `<div id="game"><canvas id="screens"></canvas></div>
 <script type="module">${script}</script>`;
 const head = `<title>Pockets with Stuff</title>
 <meta name="theme-color" content="#10131a">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="${fonts}">
 <style>${css}</style>`;
 
 const out = fragment
@@ -42,7 +39,7 @@ const out = fragment
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 ${head}
 </head>
 <body>

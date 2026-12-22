@@ -2,9 +2,9 @@
 import { audio } from '../audio/audio';
 import type { Game, Scene } from '../game/game';
 import { drawTrainerPortrait, LOOKS } from '../gfx/characters';
-import { creatureSprite } from '../gfx/creatures';
+import { drawCreature } from '../gfx/creatures';
 import { say, yesNo } from './dialog';
-import { pouchIcon } from './draw';
+import { disc, pouchIcon, star } from './draw';
 import { enterName } from './naming';
 
 class IntroScene implements Scene {
@@ -24,29 +24,28 @@ class IntroScene implements Scene {
   draw(ctx: CanvasRenderingContext2D): void {
     const W = this.g.view.width;
     const H = this.g.view.height;
-    const bg = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.42, Math.max(W, H) * 0.7);
-    bg.addColorStop(0, '#5a6aa8');
-    bg.addColorStop(0.5, '#2a3468');
-    bg.addColorStop(1, '#0c1028');
-    ctx.fillStyle = bg;
+    // Concentric pools of light on a dark stage.
+    ctx.fillStyle = '#14183a';
     ctx.fillRect(0, 0, W, H);
-    // Floor glow.
-    ctx.fillStyle = 'rgba(160,190,255,0.18)';
-    ctx.beginPath();
-    ctx.ellipse(W / 2, H * 0.72, 260, 50, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ['#1c2350', '#28326c', '#364488', '#4a5ca4'].forEach((c, i) => {
+      ctx.fillStyle = c;
+      disc(ctx, W / 2, H * 0.4, 470 - i * 95, 330 - i * 66);
+    });
+    ctx.fillStyle = '#7488c8';
+    disc(ctx, W / 2, H * 0.72, 260, 48);
+    ctx.fillStyle = '#8ca0dc';
+    disc(ctx, W / 2, H * 0.72 - 3, 220, 36);
     const k = 1 - this.shrink;
     if (k <= 0) return;
     ctx.save();
     ctx.translate(W / 2, H * 0.72);
-    ctx.scale(k, k);
-    if (this.who !== 'none') drawTrainerPortrait(ctx, LOOKS[this.who], this.who === 'professor' ? -60 : 0, 0, 340);
+    if (k < 1) ctx.scale(k, k);
+    if (this.who !== 'none') drawTrainerPortrait(ctx, LOOKS[this.who], this.who === 'professor' ? -90 : 0, 6, 390);
     if (this.who === 'professor') {
       if (this.pouch > 0 && this.pocklet < 1) pouchIcon(ctx, 140, -120 - Math.sin(this.pouch * Math.PI) * 80, 20, '#d85848', this.pouch > 0.9 ? 1 : 0);
       if (this.pocklet > 0) {
-        const s = 170 * Math.min(1, this.pocklet);
-        const img = creatureSprite('lumipix', 170 * this.g.view.scale);
-        ctx.drawImage(img, 140 - s / 2, -s - 20 + Math.sin(this.t * 2.4) * 8, s, s);
+        if (this.pocklet >= 1) drawCreature(ctx, 'lumipix', 150, -10, 210, { t: this.t });
+        else star(ctx, 140, -120, 20 + this.pocklet * 60);
       }
     }
     ctx.restore();
@@ -89,14 +88,14 @@ export async function runIntro(g: Game): Promise<{ player: string; rival: string
   scene.who = 'player';
   let player = '';
   for (;;) {
-    player = await enterName(g, 'Your name?', 'player', 'Remy');
+    player = await enterName(g, 'Your name?', 'Remy');
     if (await yesNo(g, `So, your name is ${player}?`)) break;
   }
   scene.who = 'rival';
   await say(g, 'And this is your best friend and neighbour. The two of you have been rivals since you could walk.', { speaker: P });
   let rival = '';
   for (;;) {
-    rival = await enterName(g, 'Your rival\'s name?', 'rival', 'Dash');
+    rival = await enterName(g, 'Your rival\'s name?', 'Dash');
     if (await yesNo(g, `So, your rival is called ${rival}?`)) break;
   }
   scene.who = 'player';

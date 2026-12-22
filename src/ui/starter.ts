@@ -2,9 +2,11 @@
 import { audio } from '../audio/audio';
 import { species } from '../data/species';
 import type { Game, Scene } from '../game/game';
-import { creatureSprite } from '../gfx/creatures';
+import { TYPE_COLORS } from '../data/types';
+import { mix } from '../gfx/paint';
+import { drawCreature } from '../gfx/creatures';
 import { yesNo } from './dialog';
-import { C, outlined, panel, pouchIcon, roundRect, text, typeBadge } from './draw';
+import { C, disc, outlined, panel, pouchIcon, roundRect, stripes, text, typeBadge, wrap } from './draw';
 
 const STARTERS = ['sprigfawn', 'kindlekit', 'pupple'];
 const BLURB: Record<string, string> = {
@@ -15,6 +17,7 @@ const BLURB: Record<string, string> = {
 
 class StarterScene implements Scene {
   showWorld = true;
+  touchScreen = 'bottom' as const;
   private sel = 1;
   private t = 0;
   private asking = false;
@@ -22,10 +25,7 @@ class StarterScene implements Scene {
   constructor(private g: Game) {}
 
   private slots(): { x: number; y: number; r: number }[] {
-    const W = this.g.view.width;
-    const H = this.g.view.height;
-    const cy = H * 0.62;
-    return STARTERS.map((_, i) => ({ x: W / 2 + (i - 1) * 170, y: cy, r: 44 }));
+    return STARTERS.map((_, i) => ({ x: 480 + (i - 1) * 255, y: 360, r: 78 }));
   }
 
   update(dt: number): void {
@@ -38,7 +38,7 @@ class StarterScene implements Scene {
     if (this.sel !== before) audio.sfx('cursor');
     let chosen = input.pressed.a;
     this.slots().forEach((s, i) => {
-      if (input.tapped(s.x - 70, s.y - 70, 140, 140)) {
+      if (input.tapped(s.x - 120, s.y - 130, 240, 260)) {
         this.sel = i;
         chosen = true;
       }
@@ -55,58 +55,48 @@ class StarterScene implements Scene {
     if (ok) this.g.close(this, id);
   }
 
+  /** Top screen: the highlighted Pocklet. */
   draw(ctx: CanvasRenderingContext2D): void {
     const W = this.g.view.width;
-    const H = this.g.view.height;
     ctx.fillStyle = C.dim;
-    ctx.fillRect(0, 0, W, H);
-    // Briefcase.
-    const bw = 620;
-    const bh = 250;
-    const bx = (W - bw) / 2;
-    const by = H * 0.62 - bh / 2;
-    ctx.fillStyle = '#5a3a24';
-    roundRect(ctx, bx - 10, by - 10, bw + 20, bh + 20, 26);
-    ctx.fill();
-    ctx.fillStyle = '#8a5a34';
-    roundRect(ctx, bx, by, bw, bh, 20);
-    ctx.fill();
-    ctx.fillStyle = '#3a6a4a';
-    roundRect(ctx, bx + 20, by + 20, bw - 40, bh - 40, 14);
-    ctx.fill();
-    ctx.fillStyle = '#c8a050';
-    ctx.fillRect(bx + bw / 2 - 40, by - 24, 80, 18);
-    this.slots().forEach((s, i) => {
-      const lift = i === this.sel ? -10 - Math.abs(Math.sin(this.t * 4)) * 8 : 0;
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      ctx.beginPath();
-      ctx.ellipse(s.x, s.y + 44, 56, 18, 0, 0, Math.PI * 2);
-      ctx.fill();
-      pouchIcon(ctx, s.x, s.y + lift, s.r, ['#58b048', '#e86838', '#4888e0'][i]);
-      if (i === this.sel) {
-        ctx.strokeStyle = C.select;
-        ctx.lineWidth = 5;
-        ctx.beginPath();
-        ctx.arc(s.x, s.y + lift, s.r + 26, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    });
-    // Preview of the highlighted Pocklet.
+    ctx.fillRect(0, 0, W, this.g.view.height);
     const id = STARTERS[this.sel];
     const sp = species(id);
-    const pw = 520;
-    const ph = 230;
-    const px = (W - pw) / 2;
-    const py = Math.max(20, by - ph - 40);
-    panel(ctx, px, py, pw, ph, { r: 16 });
-    const size = 190;
-    const img = creatureSprite(id, size * this.g.view.scale);
-    const bob = Math.sin(this.t * 3) * 3;
-    ctx.drawImage(img, px + 20, py + 22 + bob, size, size);
-    text(ctx, sp.name, px + 230, py + 70, { size: 34, bold: true });
-    sp.types.forEach((t, i) => typeBadge(ctx, t, px + 230 + i * 80, py + 88, 74, 24));
-    text(ctx, `The ${sp.category} Pocklet`, px + 230, py + 150, { size: 20 });
-    outlined(ctx, 'Choose your partner!', W / 2, by + bh + 50, { size: 26, align: 'center' });
+    const light = TYPE_COLORS[sp.types[0]][0];
+    panel(ctx, 120, 48, 720, 474);
+    ctx.fillStyle = mix(light, C.paper, 0.65);
+    disc(ctx, 330, 270, 171);
+    ctx.fillStyle = mix(light, C.paper, 0.4);
+    disc(ctx, 330, 270, 135);
+    ctx.fillStyle = 'rgba(40,20,50,0.3)';
+    disc(ctx, 330, 420, 108, 18);
+    drawCreature(ctx, id, 330, 435, 336, { t: this.t });
+    text(ctx, sp.name, 525, 192, { size: 36, maxWidth: 290 });
+    sp.types.forEach((t, i) => typeBadge(ctx, t, 525 + i * 108, 222));
+    wrap(ctx, `The ${sp.category} Pocklet`, 270, 24).forEach((l, i) => text(ctx, l, 525, 300 + i * 36, { size: 24 }));
+  }
+
+  /** Touch screen: the open briefcase. */
+  drawBottom(ctx: CanvasRenderingContext2D): void {
+    const W = this.g.view.width;
+    stripes(ctx, W, this.g.view.height, '#6c4a58', '#785462');
+    outlined(ctx, 'Choose your partner!', W / 2, 81, { size: 36, align: 'center' });
+    panel(ctx, 60, 150, 840, 435, { rim: '#4c2c20', rimLight: '#a06c40', fill: '#3c6c58' });
+    ctx.fillStyle = '#4c2c20';
+    roundRect(ctx, 390, 120, 180, 36, 9);
+    ctx.fill();
+    ctx.fillStyle = '#e0b058';
+    roundRect(ctx, 396, 126, 168, 24, 6);
+    ctx.fill();
+    this.slots().forEach((s, i) => {
+      const on = i === this.sel;
+      ctx.fillStyle = '#28503f';
+      disc(ctx, s.x, s.y + 12, 117);
+      ctx.fillStyle = on ? '#f8dc88' : '#4c8068';
+      disc(ctx, s.x, s.y + 6, 108);
+      pouchIcon(ctx, s.x, s.y - (on && Math.floor(this.t * 4) % 2 ? 9 : 0), s.r, ['#58b048', '#e86838', '#4888e0'][i]);
+      outlined(ctx, species(STARTERS[i]).name, s.x, 543, { size: 24, align: 'center', color: on ? C.gold : C.white });
+    });
   }
 }
 

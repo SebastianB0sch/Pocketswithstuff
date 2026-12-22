@@ -1,9 +1,10 @@
 /**
- * The battle screen: plays back engine events as animations and text, and
- * offers the DS-style command panel (a big FIGHT button with BAG, POCKLETS
- * and RUN beneath it, then four type-coloured move buttons).
+ * Battles: the top screen plays engine events back as animations and text; the
+ * touch screen holds the commands, a patchwork of four pockets that opens into four
+ * type-coloured move buttons.
  */
 import { audio } from '../audio/audio';
+import { PX } from '../core/view';
 import { Rng } from '../core/rng';
 import { item as itemData } from '../data/items';
 import { move as moveData } from '../data/moves';
@@ -13,10 +14,13 @@ import { displayName, maxHp, type Creature } from '../game/creature';
 import type { Game, Scene } from '../game/game';
 import { addItem, markCaught } from '../game/state';
 import { drawTrainerPortrait, LOOKS } from '../gfx/characters';
+import { blit, pixelArt, whitened } from '../gfx/pixelate';
 import { creatureFloats, creatureSprite } from '../gfx/creatures';
 import { openBag } from '../ui/bag';
 import { dialogBox, say } from '../ui/dialog';
-import { bar, button, C, cursor, hpBar, outlined, panel, pouchIcon, roundRect, star, statusBadge, text } from '../ui/draw';
+import { bands, bar, button, C, disc, hpBar, outlined, panel, pouchIcon, snap, star, statusBadge, stripes, text, typeBadge, wrap } from '../ui/draw';
+import { itemIcon, menuIcon } from '../ui/icons';
+import type { Rect } from '../ui/list';
 import { askForgetMove } from '../ui/learnmove';
 import { openParty } from '../ui/party';
 import type { TrainerDef } from '../world/mapdef';
@@ -117,12 +121,12 @@ async function transition(g: Game): Promise<void> {
       }
       const p = Math.min(1, (t - 0.4) / 0.55);
       ctx.fillStyle = '#101018';
-      const bands = 8;
-      for (let i = 0; i < bands; i++) {
-        const y = (i * H) / bands;
-        const w = W * Math.min(1, p * 1.4 - (i % 2) * 0.15);
-        if (i % 2) ctx.fillRect(W - w, y, w, H / bands + 1);
-        else ctx.fillRect(0, y, w, H / bands + 1);
+      const rows = 10;
+      for (let i = 0; i < rows; i++) {
+        const y = (i * H) / rows;
+        const w = snap(W * Math.max(0, Math.min(1, p * 1.4 - (i % 2) * 0.15)));
+        if (i % 2) ctx.fillRect(W - w, y, w, H / rows);
+        else ctx.fillRect(0, y, w, H / rows);
       }
     },
   };
@@ -132,6 +136,7 @@ async function transition(g: Game): Promise<void> {
 
 class BattleScene implements Scene {
   opaque = true;
+  touchScreen = 'bottom' as const;
   private battle: Battle;
   private rng = new Rng();
   private t = 0;
@@ -150,7 +155,7 @@ class BattleScene implements Scene {
   private platformIn = 0;
   private trainerX = 0;
   private playerTrainerX = 0;
-  private pouch: { x: number; y: number; r: number; visible: boolean; rot: number; open: number } = { x: 0, y: 0, r: 18, visible: false, rot: 0, open: 0 };
+  private pouch: { x: number; y: number; r: number; visible: boolean; rot: number; open: number } = { x: 0, y: 0, r: 24, visible: false, rot: 0, open: 0 };
   private queue: BattleEvent[] = [];
   private choice: ((a: number) => void) | null = null;
   private lowHpTimer = 0;
@@ -407,7 +412,7 @@ class BattleScene implements Scene {
     const base = side === 0 ? this.playerBase() : this.foeBase();
     const from = side === 0 ? { x: base.x - 160, y: base.y - 120 } : { x: base.x + 150, y: base.y - 140 };
     const to = { x: base.x, y: base.y - (side === 0 ? 90 : 70) };
-    this.pouch = { x: from.x, y: from.y, r: 18, visible: true, rot: 0, open: 0 };
+    this.pouch = { x: from.x, y: from.y, r: 24, visible: true, rot: 0, open: 0 };
     audio.sfx('throw');
     await this.anim(0.4, (p) => {
       this.pouch.x = from.x + (to.x - from.x) * p;
@@ -527,7 +532,7 @@ class BattleScene implements Scene {
     const base = this.foeBase();
     const target = { x: base.x, y: base.y - 90 };
     const from = { x: this.playerBase().x, y: this.band };
-    this.pouch = { x: from.x, y: from.y, r: 18, visible: true, rot: 0, open: 0 };
+    this.pouch = { x: from.x, y: from.y, r: 24, visible: true, rot: 0, open: 0 };
     audio.sfx('throw');
     await this.anim(0.6, (p) => {
       this.pouch.x = from.x + (target.x - from.x) * p;
@@ -608,7 +613,7 @@ class BattleScene implements Scene {
 
   private spriteCenter(side: 0 | 1): { x: number; y: number } {
     const b = side === 0 ? this.playerBase() : this.foeBase();
-    return side === 0 ? { x: b.x, y: b.y - 110 } : { x: b.x, y: b.y - 85 };
+    return side === 0 ? { x: b.x, y: b.y - 96 } : { x: b.x, y: b.y - 99 };
   }
 
   private burst(side: 0 | 1, fx: { shape: Particle['shape']; colors: string[] }, dur: number, n: number): Promise<void> {
@@ -677,36 +682,18 @@ class BattleScene implements Scene {
     if (this.choice) this.updateMenu();
   }
 
-  private commandRects(): { x: number; y: number; w: number; h: number }[] {
-    const box = dialogBox(this.g);
-    const x0 = box.x + box.w * 0.5;
-    const w = box.w * 0.5;
-    const top = box.y - 26;
-    const fightH = 74;
-    const rowY = top + fightH + 6;
-    const rowH = box.y + box.h - rowY;
-    const third = (w - 12) / 3;
-    return [
-      { x: x0 + w * 0.1, y: top, w: w * 0.8, h: fightH },
-      { x: x0, y: rowY, w: third, h: rowH },
-      { x: x0 + third + 6, y: rowY, w: third, h: rowH },
-      { x: x0 + 2 * (third + 6), y: rowY, w: third, h: rowH },
-    ];
+  private commandRects(): Rect[] {
+    const w = 435;
+    const h = 270;
+    return [0, 1, 2, 3].map((i) => ({ x: 30 + (i % 2) * (w + 30), y: 96 + Math.floor(i / 2) * (h + 30), w, h }));
   }
 
-  private moveRects(): { x: number; y: number; w: number; h: number }[] {
-    const box = dialogBox(this.g);
-    const top = box.y - 30;
-    const backW = 110;
-    const w = (box.w - backW - 18) / 2;
-    const h = (box.y + box.h - top - 8) / 2;
-    return [
-      { x: box.x, y: top, w, h },
-      { x: box.x + w + 6, y: top, w, h },
-      { x: box.x, y: top + h + 8, w, h },
-      { x: box.x + w + 6, y: top + h + 8, w, h },
-      { x: box.x + box.w - backW, y: top + h + 8, w: backW, h },
-    ];
+  /** Four moves, then BACK. */
+  private moveRects(): Rect[] {
+    const w = 435;
+    const h = 186;
+    const moves = [0, 1, 2, 3].map((i) => ({ x: 30 + (i % 2) * (w + 30), y: 162 + Math.floor(i / 2) * (h + 27), w, h }));
+    return [...moves, { x: 30, y: 588, w: 900, h: 99 }];
   }
 
   private updateMenu(): void {
@@ -726,10 +713,10 @@ class BattleScene implements Scene {
         }
       }
       const s = this.cmdSel;
-      if (input.repeat.up && s > 0) this.cmdSel = 0;
-      if (input.repeat.down && s === 0) this.cmdSel = 2;
-      if (input.repeat.left && s > 1) this.cmdSel = s - 1;
-      if (input.repeat.right && s > 0 && s < 3) this.cmdSel = s + 1;
+      if (input.repeat.up && s >= 2) this.cmdSel = s - 2;
+      if (input.repeat.down && s < 2) this.cmdSel = s + 2;
+      if (input.repeat.left && s % 2) this.cmdSel = s - 1;
+      if (input.repeat.right && !(s % 2)) this.cmdSel = s + 1;
       if (this.cmdSel !== s) audio.sfx('cursor');
       if (input.pressed.a) {
         audio.sfx('select');
@@ -774,7 +761,7 @@ class BattleScene implements Scene {
     const W = this.g.view.width;
     const H = this.g.view.height;
     ctx.save();
-    if (this.shake > 0) ctx.translate(Math.sin(this.t * 90) * 8 * (this.shake / 0.35), 0);
+    if (this.shake > 0) ctx.translate((Math.floor(this.t * 30) % 2 ? 2 : -2) * PX, 0);
     this.drawBackground(ctx, W, H);
     this.drawPlatforms(ctx);
     this.drawTrainers(ctx);
@@ -785,107 +772,85 @@ class BattleScene implements Scene {
     ctx.restore();
     this.drawFoeBox(ctx);
     this.drawPlayerBox(ctx);
-    this.drawPanel(ctx);
+    this.drawPrompt(ctx);
     if (this.flash > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${this.flash * 2})`;
+      ctx.fillStyle = `rgba(255,255,255,${Math.ceil(this.flash * 8) / 4})`;
       ctx.fillRect(0, 0, W, H);
     }
   }
 
   private drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number): void {
-    const band = this.band;
+    const horizon = snap(this.band * 0.42);
     if (!this.setup.outdoor) {
-      const g = ctx.createLinearGradient(0, 0, 0, H);
-      g.addColorStop(0, '#6a5440');
-      g.addColorStop(0.45, '#8a7058');
-      g.addColorStop(1, '#a88c6c');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = 'rgba(60,40,30,0.35)';
-      for (let i = 0; i < 9; i++) {
-        const x = ((i * 173) % W) - 40;
-        ctx.beginPath();
-        ctx.moveTo(x, band * 0.38);
-        ctx.lineTo(x + 70, band * 0.12);
-        ctx.lineTo(x + 150, band * 0.38);
-        ctx.fill();
+      bands(ctx, 0, 0, W, horizon, ['#4c3c4c', '#5c4854', '#6c545c']);
+      // Timber posts and a rail along the hall.
+      for (let x = 30; x < W; x += 150) {
+        ctx.fillStyle = '#3c2c38';
+        ctx.fillRect(x, 0, 24, horizon);
+        ctx.fillStyle = '#886458';
+        ctx.fillRect(x + 3, 0, 6, horizon);
       }
-      ctx.fillStyle = '#b89c78';
-      ctx.fillRect(0, band * 0.38, W, H);
+      ctx.fillStyle = '#3c2c38';
+      ctx.fillRect(0, horizon - 36, W, 36);
+      ctx.fillStyle = '#a07c64';
+      ctx.fillRect(0, horizon - 33, W, 6);
+      bands(ctx, 0, horizon, W, H - horizon, ['#a48870', '#b0947a', '#bca084', '#c8ac90']);
       return;
     }
     const tod = timeOfDay();
-    const skies: Record<string, [string, string, string]> = {
-      morning: ['#a8d8f8', '#f8e8d0', '#98d070'],
-      day: ['#78c0f8', '#d8f0ff', '#88cc60'],
-      evening: ['#f89868', '#f8d8a0', '#a0a050'],
-      night: ['#1a2448', '#4a5888', '#3a6848'],
-    };
-    const [top, bottom, ground] = skies[tod];
-    const g = ctx.createLinearGradient(0, 0, 0, band * 0.45);
-    g.addColorStop(0, top);
-    g.addColorStop(1, bottom);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, band * 0.45);
+    const look = {
+      morning: { sky: ['#88c8ec', '#a8d8f0', '#d0e8e8', '#f8ecd0'], far: '#8cb8b4', near: '#549868', ground: ['#80c068', '#8ccc70', '#9cd87c', '#a8e088'] },
+      day: { sky: ['#58ace8', '#78c0f0', '#a0d8f8', '#d0f0f8'], far: '#80b8c8', near: '#489060', ground: ['#74bc60', '#80c868', '#90d474', '#a0e080'] },
+      evening: { sky: ['#785c98', '#c87088', '#f09870', '#f8d090'], far: '#a87080', near: '#64604c', ground: ['#988c54', '#a89c5c', '#b8a868', '#c4b474'] },
+      night: { sky: ['#141c40', '#1c2850', '#283864', '#3c5080'], far: '#2c4064', near: '#1c3444', ground: ['#2c5450', '#346058', '#3c6c60', '#447868'] },
+    }[tod];
+    bands(ctx, 0, 0, W, horizon, look.sky);
     if (tod === 'night') {
-      ctx.fillStyle = '#ffffff';
-      for (let i = 0; i < 40; i++) {
-        const x = (i * 97.3) % W;
-        const y = (i * 37.1) % (band * 0.4);
-        ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(this.t * 1.5 + i));
-        ctx.fillRect(x, y, 2, 2);
-      }
-      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#f0f0d0';
+      for (let i = 0; i < 40; i++) if (Math.floor(this.t * 2 + i * 1.7) % 5) ctx.fillRect(snap((i * 97.3) % W), snap((i * 37.1) % (horizon * 0.7)), PX, PX);
     } else {
-      // Clouds.
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
       for (let i = 0; i < 4; i++) {
         const x = ((i * 290 + this.t * 8) % (W + 300)) - 150;
-        const y = 40 + (i % 2) * 40;
-        ctx.beginPath();
-        ctx.ellipse(x, y, 70, 18, 0, 0, Math.PI * 2);
-        ctx.ellipse(x + 40, y - 12, 44, 20, 0, 0, Math.PI * 2);
-        ctx.ellipse(x - 36, y - 6, 36, 14, 0, 0, Math.PI * 2);
-        ctx.fill();
+        const y = 54 + (i % 2) * 48;
+        for (const [c, d] of [[look.sky[3], 0], ['#ffffff', -6]] as [string, number][]) {
+          ctx.fillStyle = c;
+          disc(ctx, x, y + d, 66, 15);
+          disc(ctx, x + 30, y - 12 + d, 36, 18);
+          disc(ctx, x - 30, y - 6 + d, 30, 12);
+        }
       }
     }
-    // Distant tree line.
-    ctx.fillStyle = tod === 'night' ? '#203a30' : '#4a9048';
-    ctx.beginPath();
-    ctx.moveTo(0, band * 0.45);
-    for (let x = 0; x <= W + 40; x += 40) ctx.lineTo(x, band * 0.45 - 18 - Math.abs(Math.sin(x * 0.07)) * 26);
-    ctx.lineTo(W, band * 0.45);
-    ctx.fill();
-    const gg = ctx.createLinearGradient(0, band * 0.45, 0, H);
-    gg.addColorStop(0, ground);
-    gg.addColorStop(1, shade(ground, 0.8));
-    ctx.fillStyle = gg;
-    ctx.fillRect(0, band * 0.45, W, H);
-    // Ground stripes for depth.
-    ctx.fillStyle = 'rgba(255,255,255,0.07)';
-    for (let i = 0; i < 6; i++) ctx.fillRect(0, band * 0.45 + i * i * 9, W, 3 + i);
+    // Hills, then a hedge line.
+    for (let x = 0; x < W; x += PX) {
+      const hill = snap(30 + 24 * Math.sin(x * 0.008 + 1) + 15 * Math.sin(x * 0.019));
+      ctx.fillStyle = look.far;
+      ctx.fillRect(x, horizon - 24 - hill, PX, hill + 24);
+      const bush = snap(15 + Math.abs(Math.sin(x * 0.045)) * 15 + Math.abs(Math.sin(x * 0.017)) * 12);
+      ctx.fillStyle = look.near;
+      ctx.fillRect(x, horizon - bush, PX, bush);
+    }
+    bands(ctx, 0, horizon, W, H - horizon, look.ground);
+    // Grass ticks, larger towards the viewer.
+    ctx.fillStyle = look.ground[0];
+    for (let i = 0; i < 46; i++) {
+      const y = horizon + 18 + ((i * 53) % (H - horizon - 20));
+      const n = y > H * 0.55 ? 3 : 2;
+      ctx.fillRect(snap((i * 211) % W), snap(y), PX * n, PX);
+      ctx.fillRect(snap((i * 211) % W) + PX * n, snap(y) - PX, PX, PX);
+    }
   }
 
   private drawPlatforms(ctx: CanvasRenderingContext2D): void {
-    const fb = this.foeBase();
-    const pb = this.playerBase();
-    const col = this.setup.outdoor ? ['#68b050', '#88cc68', '#4a8a3a'] : ['#9a8060', '#b89c7a', '#7a6248'];
-    const plat = (x: number, y: number, rx: number, ry: number) => {
-      ctx.fillStyle = col[2];
-      ctx.beginPath();
-      ctx.ellipse(x, y + 6, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = col[0];
-      ctx.beginPath();
-      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = col[1];
-      ctx.beginPath();
-      ctx.ellipse(x, y - ry * 0.1, rx * 0.72, ry * 0.62, 0, 0, Math.PI * 2);
-      ctx.fill();
+    const night = this.setup.outdoor && timeOfDay() === 'night';
+    const col = !this.setup.outdoor ? ['#705444', '#947460', '#d8bc9c', '#e8d0b0'] : night ? ['#1c3c3c', '#24504c', '#4c8470', '#5c947c'] : ['#3c7848', '#549858', '#b0e48c', '#c4f09c'];
+    const plat = (b: { x: number; y: number }, rx: number, ry: number) => {
+      [[9, rx, ry], [3, rx, ry], [0, rx - 6, ry - 3], [-3, rx * 0.72, ry * 0.62]].forEach(([dy, ax, ay], i) => {
+        ctx.fillStyle = col[i];
+        disc(ctx, b.x, b.y + dy, ax, ay);
+      });
     };
-    plat(fb.x, fb.y, 165, 38);
-    plat(pb.x, pb.y, 210, 48);
+    plat(this.foeBase(), 174, 36);
+    plat(this.playerBase(), 222, 45);
   }
 
   private drawTrainers(ctx: CanvasRenderingContext2D): void {
@@ -895,15 +860,15 @@ class BattleScene implements Scene {
     if (this.setup.trainer && this.trainerX < 1) {
       const look = LOOKS[this.setup.look ?? 'youngster'] ?? LOOKS.youngster;
       const x = fb.x + this.trainerX * (W - fb.x + 120);
-      drawTrainerPortrait(ctx, look, x, fb.y + 4, 210);
+      drawTrainerPortrait(ctx, look, x, fb.y + 6, 246);
     }
     if (this.playerTrainerX < 1) {
       const x = pb.x - this.playerTrainerX * (pb.x + 220);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, 0, W, this.band + 20);
+      ctx.rect(0, 0, W, this.band + 40);
       ctx.clip();
-      drawTrainerPortrait(ctx, LOOKS.player, x, pb.y + 90, 300, true);
+      drawTrainerPortrait(ctx, LOOKS.player, x, pb.y + 100, 390, true);
       ctx.restore();
     }
   }
@@ -914,140 +879,48 @@ class BattleScene implements Scene {
     const c = this.creatureOf(side);
     if (!c) return;
     const base = side === 0 ? this.playerBase() : this.foeBase();
-    const size = side === 0 ? 280 : 210;
+    const size = side === 0 ? 312 : 240;
     const floats = creatureFloats(c.species);
-    const bob = floats ? Math.sin(this.t * 2.5) * 6 - 12 : 0;
-    const scale = this.g.view.scale;
-    const img = creatureSprite(c.species, size * scale, { back: side === 0, shiny: c.shiny });
+    const bob = floats ? Math.sin(this.t * 2.5) * 6 - 12 : Math.floor(this.t * 2 + side) % 2 ? PX : 0;
+    const img = creatureSprite(c.species, size / PX, { back: side === 0, shiny: c.shiny });
     // Contact shadow.
-    ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    ctx.beginPath();
-    ctx.ellipse(base.x + sp.dx, base.y, size * 0.3 * sp.scale, size * 0.07 * sp.scale, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = 'rgba(20,30,40,0.3)';
+    if (sp.scale > 0.2 && !sp.sink) disc(ctx, base.x + sp.dx, base.y, size * 0.3 * sp.scale, size * 0.06 * sp.scale);
     ctx.save();
-    const footY = base.y + (side === 0 ? 40 : 12) + sp.dy + bob;
+    const feet = base.y + (side === 0 ? 40 : 12);
     if (sp.sink > 0) {
       ctx.beginPath();
-      ctx.rect(base.x - size, 0, size * 2, base.y + (side === 0 ? 40 : 12));
+      ctx.rect(base.x - size, 0, size * 2, snap(feet));
       ctx.clip();
     }
-    ctx.globalAlpha = sp.alpha;
-    const s = size * sp.scale;
-    const y = footY + sp.sink * size;
-    const breathe = 1 + Math.sin(this.t * 3 + side) * 0.012;
-    ctx.translate(base.x + sp.dx, y);
-    ctx.scale(1, breathe);
-    ctx.drawImage(sp.white > 0 ? whitened(img, sp.white) : img, -s / 2, -s, s, s);
+    ctx.translate(base.x + sp.dx, feet + sp.dy + bob + sp.sink * size);
+    // Growing and shrinking go through a few fixed sizes, as sprite hardware would.
+    const k = Math.ceil(sp.scale * 6) / 6;
+    if (k !== 1) ctx.scale(k, k);
+    if (k > 0) blit(ctx, sp.white > 0 ? whitened(img, sp.white) : img, (-img.width / 2) * PX, -img.height * PX);
     ctx.restore();
   }
 
   private drawPouch(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     ctx.translate(this.pouch.x, this.pouch.y);
-    ctx.rotate(this.pouch.rot);
+    const turn = Math.round(this.pouch.rot / (Math.PI / 8)) * (Math.PI / 8);
+    if (turn) ctx.rotate(turn);
     pouchIcon(ctx, 0, 0, this.pouch.r, '#d85848', this.pouch.open);
     ctx.restore();
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D): void {
     for (const p of this.particles) {
-      const a = Math.max(0, Math.min(1, p.life / Math.min(p.max, 0.4)));
-      ctx.save();
-      ctx.globalAlpha = a;
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.spin * (p.max - p.life));
-      ctx.fillStyle = p.color;
-      ctx.strokeStyle = p.color;
-      const s = p.size;
-      switch (p.shape) {
-        case 'star':
-          star(ctx, 0, 0, s * 0.7);
-          break;
-        case 'circle':
-          ctx.beginPath();
-          ctx.arc(0, 0, s * 0.45, 0, Math.PI * 2);
-          ctx.fill();
-          break;
-        case 'ring':
-          ctx.lineWidth = s * 0.18;
-          ctx.beginPath();
-          ctx.arc(0, 0, s * (0.4 + (1 - a) * 0.8), 0, Math.PI * 2);
-          ctx.stroke();
-          break;
-        case 'leaf':
-          ctx.beginPath();
-          ctx.ellipse(0, 0, s * 0.6, s * 0.25, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(0,60,0,0.5)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(-s * 0.5, 0);
-          ctx.lineTo(s * 0.5, 0);
-          ctx.stroke();
-          break;
-        case 'drop':
-          ctx.beginPath();
-          ctx.moveTo(0, -s * 0.6);
-          ctx.quadraticCurveTo(s * 0.45, 0, 0, s * 0.4);
-          ctx.quadraticCurveTo(-s * 0.45, 0, 0, -s * 0.6);
-          ctx.fill();
-          break;
-        case 'flame':
-          ctx.beginPath();
-          ctx.moveTo(0, -s * 0.7);
-          ctx.quadraticCurveTo(s * 0.5, -s * 0.1, s * 0.25, s * 0.4);
-          ctx.quadraticCurveTo(0, s * 0.55, -s * 0.25, s * 0.4);
-          ctx.quadraticCurveTo(-s * 0.5, -s * 0.1, 0, -s * 0.7);
-          ctx.fill();
-          ctx.fillStyle = 'rgba(255,255,200,0.7)';
-          ctx.beginPath();
-          ctx.ellipse(0, s * 0.15, s * 0.12, s * 0.22, 0, 0, Math.PI * 2);
-          ctx.fill();
-          break;
-        case 'bolt':
-          ctx.beginPath();
-          ctx.moveTo(-s * 0.1, -s * 0.7);
-          ctx.lineTo(s * 0.3, -s * 0.1);
-          ctx.lineTo(0, -s * 0.05);
-          ctx.lineTo(s * 0.15, s * 0.7);
-          ctx.lineTo(-s * 0.3, 0);
-          ctx.lineTo(0, -s * 0.05);
-          ctx.closePath();
-          ctx.fill();
-          break;
-        case 'shard':
-          ctx.beginPath();
-          ctx.moveTo(0, -s * 0.6);
-          ctx.lineTo(s * 0.25, 0);
-          ctx.lineTo(0, s * 0.6);
-          ctx.lineTo(-s * 0.25, 0);
-          ctx.closePath();
-          ctx.fill();
-          break;
-        case 'arrowUp':
-        case 'arrowDown': {
-          ctx.rotate(-p.spin * (p.max - p.life));
-          const d = p.shape === 'arrowUp' ? -1 : 1;
-          ctx.beginPath();
-          ctx.moveTo(0, d * s * 0.6);
-          ctx.lineTo(s * 0.45, 0);
-          ctx.lineTo(s * 0.18, 0);
-          ctx.lineTo(s * 0.18, -d * s * 0.6);
-          ctx.lineTo(-s * 0.18, -d * s * 0.6);
-          ctx.lineTo(-s * 0.18, 0);
-          ctx.lineTo(-s * 0.45, 0);
-          ctx.closePath();
-          ctx.fill();
-          break;
-        }
-        case 'note':
-          ctx.beginPath();
-          ctx.ellipse(0, s * 0.3, s * 0.25, s * 0.18, -0.4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillRect(s * 0.15, -s * 0.5, s * 0.08, s * 0.8);
-          break;
-      }
-      ctx.restore();
+      // Sparks blink out rather than fade.
+      if (p.life < 0.15 && Math.floor(p.life * 40) % 2) continue;
+      const size = Math.round((p.size * (p.life < 0.12 ? 0.7 : 1.25)) / 6) * 6;
+      const upright = p.shape === 'arrowUp' || p.shape === 'arrowDown' || p.shape === 'note' || p.shape === 'ring';
+      const turn = upright ? 0 : Math.round((p.spin * (p.max - p.life)) / (Math.PI / 4)) & 7;
+      pixelArt(ctx, `fx|${p.shape}|${p.color}|${size}|${turn}`, p.x, p.y, size, (c) => {
+        c.rotate((turn * Math.PI) / 4);
+        drawSpark(c, p.shape, p.color, size);
+      }, false);
     }
   }
 
@@ -1055,105 +928,201 @@ class BattleScene implements Scene {
     const s = this.shown[1];
     if (s.box <= 0) return;
     const c = this.creatureOf(1);
-    const w = 360;
-    const x = 20 - (1 - s.box) * (w + 40);
-    const y = 26;
-    panel(ctx, x, y, w, 84, { r: 14, rim: '#5a5a68', rimLight: '#b8bcc8', fill: '#f8f8f0' });
-    text(ctx, displayName(c), x + 24, y + 36, { size: 24, bold: true });
-    text(ctx, `Lv${s.level}`, x + w - 24, y + 36, { size: 22, align: 'right', bold: true });
-    if (s.status) statusBadge(ctx, s.status, x + 24, y + 50, 18);
-    hpBar(ctx, x + (s.status ? 90 : 60), y + 54, w - (s.status ? 150 : 120), s.hp / s.max, 12);
-    if (this.g.save.caught.includes(c.species) && !this.setup.trainer) pouchIcon(ctx, x + w - 22, y + 62, 9);
+    const w = 390;
+    const x = 18 - (1 - s.box) * (w + 40);
+    this.drawStatus(ctx, 1, x, 24, w, 99);
+    if (this.g.save.caught.includes(c.species) && !this.setup.trainer) pouchIcon(ctx, x + 36, 96, 12);
   }
 
   private drawPlayerBox(ctx: CanvasRenderingContext2D): void {
     const s = this.shown[0];
     if (s.box <= 0) return;
     const c = this.creatureOf(0);
-    const W = this.g.view.width;
-    const w = 380;
-    const x = W - w - 20 + (1 - s.box) * (w + 40);
-    const y = this.band - 136;
-    panel(ctx, x, y, w, 112, { r: 14, rim: '#5a5a68', rimLight: '#b8bcc8', fill: '#f8f8f0' });
-    text(ctx, displayName(c), x + 24, y + 36, { size: 24, bold: true });
-    text(ctx, `Lv${s.level}`, x + w - 24, y + 36, { size: 22, align: 'right', bold: true });
-    if (s.status) statusBadge(ctx, s.status, x + 24, y + 50, 18);
-    hpBar(ctx, x + (s.status ? 90 : 60), y + 52, w - (s.status ? 150 : 120), s.hp / s.max, 12);
-    text(ctx, `${Math.max(0, Math.ceil(s.hp))} / ${s.max}`, x + w - 26, y + 86, { size: 20, align: 'right', bold: true });
+    const w = 411;
+    const x = this.g.view.width - w - 18 + (1 - s.box) * (w + 40);
+    const y = this.band - 153;
+    this.drawStatus(ctx, 0, x, y, w, 141);
+    text(ctx, `${Math.max(0, Math.ceil(s.hp))}/${s.max}`, x + w - 30, y + 105, { size: 24, align: 'right' });
     const growth = species(c.species).growth;
     const lo = expForLevel(growth, s.level);
     const hi = expForLevel(growth, s.level + 1);
-    text(ctx, 'EXP', x + 22, y + 99, { size: 13, color: C.exp, shadow: null, bold: true });
-    bar(ctx, x + 56, y + 92, w - 82, 7, s.level >= 100 ? 0 : (s.exp - lo) / Math.max(1, hi - lo), C.exp);
+    bar(ctx, x + 30, y + 117, w - 60, 6, s.level >= 100 ? 0 : (s.exp - lo) / Math.max(1, hi - lo), C.exp);
   }
 
-  private drawPanel(ctx: CanvasRenderingContext2D): void {
-    if (this.menu === 'none' || !this.choice) return;
+  private drawStatus(ctx: CanvasRenderingContext2D, side: 0 | 1, x: number, y: number, w: number, h: number): void {
+    const s = this.shown[side];
+    panel(ctx, x, y, w, h);
+    text(ctx, displayName(this.creatureOf(side)), x + 27, y + 45, { size: 24 });
+    text(ctx, `Lv${s.level}`, x + w - 27, y + 45, { size: 24, align: 'right' });
+    hpBar(ctx, x + 114, y + 60, w - 177, s.hp / s.max, 12);
+    if (s.status) statusBadge(ctx, s.status, x + (side ? 54 : 30), y + 57);
+  }
+
+  /** The text box stays on screen between messages, like a caption strip. */
+  private drawPrompt(ctx: CanvasRenderingContext2D): void {
     const box = dialogBox(this.g);
+    panel(ctx, box.x, box.y, box.w, box.h);
+    if (!this.choice) return;
+    const name = displayName(this.battle.active(0));
+    text(ctx, this.menu === 'fight' ? 'Which move' : 'What should', box.x + 32, box.y + 57, { size: 24 });
+    text(ctx, this.menu === 'fight' ? `should ${name} use?` : `${name} do?`, box.x + 32, box.y + 96, { size: 24 });
+  }
+
+  drawBottom(ctx: CanvasRenderingContext2D): void {
+    stripes(ctx, this.g.view.width, this.g.view.height, '#4c4468', '#565074');
+    const input = this.g.input;
+    if (this.menu === 'none' || !this.choice) {
+      pouchIcon(ctx, 480, 345, 120, '#6c6490');
+      return;
+    }
     const me = this.battle.active(0);
     if (this.menu === 'command') {
-      panel(ctx, box.x, box.y, box.w * 0.5 - 8, box.h, { r: 12 });
-      text(ctx, `What will`, box.x + 30, box.y + 50, { size: 25 });
-      text(ctx, `${displayName(me)} do?`, box.x + 30, box.y + 86, { size: 25 });
-      const rects = this.commandRects();
-      const labels: [string, string, string][] = [
-        ['FIGHT', '#e84848', '#9a2020'],
-        ['BAG', '#f0b030', '#a87010'],
-        ['POCKLETS', '#48b058', '#207030'],
-        ['RUN', '#4888e0', '#205098'],
+      outlined(ctx, 'Pick a pocket', 480, 60, { size: 24, align: 'center' });
+      const cmds: [string, string, string][] = [
+        ['FIGHT', '#e06050', '#7c2834'],
+        ['BAG', '#e8a848', '#84501c'],
+        ['POCKLETS', '#5cac68', '#24583c'],
+        ['RUN', '#5c94d4', '#284878'],
       ];
-      rects.forEach((r, i) => {
-        const pressed = this.g.input.touching(r.x, r.y, r.w, r.h);
-        button(ctx, r.x, r.y, r.w, r.h, labels[i][0], { color: labels[i][1], dark: labels[i][2], state: pressed ? 2 : this.cmdSel === i ? 1 : 0, size: i === 0 ? 34 : 20 });
+      this.commandRects().forEach((r, i) => {
+        const [label, color, dark] = cmds[i];
+        const state = input.touching(r.x, r.y, r.w, r.h) ? 2 : this.cmdSel === i ? 1 : 0;
+        const dy = state === 2 ? PX : 0;
+        button(ctx, r.x, r.y, r.w, r.h, '', { color, dark, state });
+        const cx = r.x + r.w / 2;
+        const cy = r.y + 102 + dy;
+        ctx.fillStyle = dark;
+        disc(ctx, cx, cy, 72);
+        ctx.fillStyle = '#fbf4e2';
+        disc(ctx, cx, cy, 66);
+        if (i === 0) blit(ctx, creatureSprite(me.species, 36, { shiny: me.shiny }), cx - 54, cy - 60);
+        else if (i === 1) menuIcon(ctx, 'bag', cx, cy, 42);
+        else if (i === 2) pouchIcon(ctx, cx, cy, 39);
+        else itemIcon(ctx, 'runshoes', cx, cy, 42);
+        outlined(ctx, label, cx, r.y + r.h - 42 + dy, { size: 36, align: 'center', stroke: dark });
       });
-      if (this.cmdSel >= 0) {
-        const r = rects[this.cmdSel];
-        cursor(ctx, r.x - 18, r.y + r.h / 2, 14, this.t);
-      }
       return;
     }
     const rects = this.moveRects();
+    const sel = me.moves[this.moveSel];
+    panel(ctx, 30, 24, 900, 114);
+    if (sel) {
+      const m = moveData(sel.id);
+      const kind = { status: 'Status', physical: 'Physical', special: 'Special' }[m.category];
+      typeBadge(ctx, m.type, 60, 48);
+      text(ctx, kind, 177, 69, { size: 24 });
+      text(ctx, `Power ${m.power > 1 ? m.power : '—'}`, 480, 69, { size: 24 });
+      text(ctx, `Accuracy ${m.accuracy || '—'}`, 684, 69, { size: 24 });
+      text(ctx, wrap(ctx, m.desc, 840, 24)[0] ?? '', 60, 111, { size: 24, color: '#6c6070' });
+    }
     me.moves.forEach((slot, i) => {
       const m = moveData(slot.id);
       const [light, dark] = TYPE_COLORS[m.type];
       const r = rects[i];
-      const pressed = this.g.input.touching(r.x, r.y, r.w, r.h);
-      button(ctx, r.x, r.y, r.w, r.h, m.name, { color: light, dark, state: pressed ? 2 : this.moveSel === i ? 1 : 0, size: 22, sub: `${m.type.toUpperCase()}   PP ${slot.pp}/${m.pp}` });
-      if (slot.pp === 0) {
-        ctx.fillStyle = 'rgba(40,40,50,0.45)';
-        roundRect(ctx, r.x, r.y + 4, r.w, r.h - 4, 14);
-        ctx.fill();
-      }
+      const state = input.touching(r.x, r.y, r.w, r.h) ? 2 : this.moveSel === i ? 1 : 0;
+      const out = slot.pp === 0;
+      button(ctx, r.x, r.y, r.w, r.h, '', { color: light, dark, state, disabled: out });
+      outlined(ctx, m.name, r.x + r.w / 2, r.y + 84, { size: 36, align: 'center', stroke: out ? '#6a707a' : dark, maxWidth: r.w - 40 });
+      typeBadge(ctx, m.type, r.x + 36, r.y + 120);
+      outlined(ctx, `PP ${slot.pp}/${m.pp}`, r.x + r.w - 36, r.y + 141, { size: 24, align: 'right', stroke: out ? '#6a707a' : dark });
     });
     const back = rects[4];
-    button(ctx, back.x, back.y, back.w, back.h, 'BACK', { color: '#8890a0', dark: '#50586a', state: this.g.input.touching(back.x, back.y, back.w, back.h) ? 2 : 0, size: 20 });
-    // Details of the highlighted move above the buttons.
-    const sel = me.moves[this.moveSel];
-    if (sel) {
-      const m = moveData(sel.id);
-      const info = `${m.category === 'status' ? 'Status' : m.category === 'physical' ? 'Physical' : 'Special'}   Power ${m.power > 1 ? m.power : '—'}   Accuracy ${m.accuracy || '—'}`;
-      outlined(ctx, info, rects[0].x + 8, rects[0].y - 10, { size: 17, bold: false });
-    }
+    button(ctx, back.x, back.y, back.w, back.h, 'BACK', { color: '#8c88a8', dark: '#403c5c', state: input.touching(back.x, back.y, back.w, back.h) ? 2 : 0, size: 36 });
   }
 }
 
-const scratch = document.createElement('canvas');
-
-/** The sprite blended towards a white silhouette (send-out and recall flashes). */
-function whitened(img: HTMLCanvasElement, amount: number): HTMLCanvasElement {
-  scratch.width = img.width;
-  scratch.height = img.height;
-  const c = scratch.getContext('2d')!;
-  c.drawImage(img, 0, 0);
-  c.globalCompositeOperation = 'source-atop';
-  c.globalAlpha = amount;
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, img.width, img.height);
-  c.globalCompositeOperation = 'source-over';
-  c.globalAlpha = 1;
-  return scratch;
+/** One effect particle around the origin. */
+function drawSpark(ctx: CanvasRenderingContext2D, shape: Particle['shape'], color: string, s: number): void {
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  switch (shape) {
+    case 'star':
+      star(ctx, 0, 0, s * 0.7);
+      break;
+    case 'circle':
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'ring':
+      ctx.lineWidth = s * 0.18;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.8, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'leaf':
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s * 0.6, s * 0.25, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,60,0,0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.5, 0);
+      ctx.lineTo(s * 0.5, 0);
+      ctx.stroke();
+      break;
+    case 'drop':
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.6);
+      ctx.quadraticCurveTo(s * 0.45, 0, 0, s * 0.4);
+      ctx.quadraticCurveTo(-s * 0.45, 0, 0, -s * 0.6);
+      ctx.fill();
+      break;
+    case 'flame':
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.7);
+      ctx.quadraticCurveTo(s * 0.5, -s * 0.1, s * 0.25, s * 0.4);
+      ctx.quadraticCurveTo(0, s * 0.55, -s * 0.25, s * 0.4);
+      ctx.quadraticCurveTo(-s * 0.5, -s * 0.1, 0, -s * 0.7);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,200,0.7)';
+      ctx.beginPath();
+      ctx.ellipse(0, s * 0.15, s * 0.12, s * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'bolt':
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.1, -s * 0.7);
+      ctx.lineTo(s * 0.3, -s * 0.1);
+      ctx.lineTo(0, -s * 0.05);
+      ctx.lineTo(s * 0.15, s * 0.7);
+      ctx.lineTo(-s * 0.3, 0);
+      ctx.lineTo(0, -s * 0.05);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 'shard':
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.6);
+      ctx.lineTo(s * 0.25, 0);
+      ctx.lineTo(0, s * 0.6);
+      ctx.lineTo(-s * 0.25, 0);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 'arrowUp':
+    case 'arrowDown': {
+      const d = shape === 'arrowUp' ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(0, d * s * 0.6);
+      ctx.lineTo(s * 0.45, 0);
+      ctx.lineTo(s * 0.18, 0);
+      ctx.lineTo(s * 0.18, -d * s * 0.6);
+      ctx.lineTo(-s * 0.18, -d * s * 0.6);
+      ctx.lineTo(-s * 0.18, 0);
+      ctx.lineTo(-s * 0.45, 0);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'note':
+      ctx.beginPath();
+      ctx.ellipse(0, s * 0.3, s * 0.25, s * 0.18, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(s * 0.15, -s * 0.5, s * 0.08, s * 0.8);
+      break;
+  }
 }
-
 function statusFx(s: string): { shape: Particle['shape']; colors: string[] } {
   switch (s) {
     case 'brn': return { shape: 'flame', colors: ['#ff7a30', '#ffc040'] };
@@ -1163,14 +1132,6 @@ function statusFx(s: string): { shape: Particle['shape']; colors: string[] } {
     case 'frz': return { shape: 'shard', colors: ['#c0f0ff', '#80d0f0'] };
     default: return { shape: 'star', colors: ['#ffffff'] };
   }
-}
-
-function shade(hex: string, k: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const r = Math.round(((n >> 16) & 255) * k);
-  const g = Math.round(((n >> 8) & 255) * k);
-  const b = Math.round((n & 255) * k);
-  return `rgb(${r},${g},${b})`;
 }
 
 /** Item name helper for messages elsewhere. */
