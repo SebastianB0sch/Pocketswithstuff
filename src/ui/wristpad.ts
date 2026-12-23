@@ -1,18 +1,19 @@
 /**
- * The Wristpad: a little wrist gadget in the corner of the field screen, with a
- * clock, a step counter, a party monitor and a time-of-day dial. Tap the side
- * button (or press Y) to change apps; its MENU key opens the field menu.
+ * The Wristpad: the gadget that fills the touch screen in the field, with a clock, a
+ * step counter, a party monitor and a time-of-day dial. Tap its screen or the side
+ * button (or press Y) to change apps; the MENU key opens the field menu.
  */
+import { PX } from '../core/view';
 import { audio } from '../audio/audio';
 import { maxHp } from '../game/creature';
 import type { Game } from '../game/game';
 import { timeOfDay } from '../world/world3d';
-import { hpColor, outlined, roundRect, text } from './draw';
+import { arrow, button, disc, pouchIcon, ring, roundRect, snap, text } from './draw';
 import { inRect, type Rect } from './list';
 
 const LCD = '#b4cc9a';
 const INK = '#2f4a28';
-const DIM = 'rgba(40, 60, 30, 0.07)';
+const DIM = '#aac08f';
 const APPS = ['clock', 'steps', 'party', 'sky'] as const;
 
 // Seven-segment layout: a b c d e f g.
@@ -21,69 +22,41 @@ const DIGITS: Record<string, string> = {
   '5': 'acdfg', '6': 'acdefg', '7': 'abc', '8': 'abcdefg', '9': 'abcdfg',
 };
 
-function segment(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, th: number, seg: string): void {
-  const hh = h / 2;
-  const s = th / 2;
-  const horiz = (cx: number, cy: number) => {
-    ctx.beginPath();
-    ctx.moveTo(cx + s, cy);
-    ctx.lineTo(cx + s * 2, cy - s);
-    ctx.lineTo(cx + w - s * 2, cy - s);
-    ctx.lineTo(cx + w - s, cy);
-    ctx.lineTo(cx + w - s * 2, cy + s);
-    ctx.lineTo(cx + s * 2, cy + s);
-    ctx.closePath();
-    ctx.fill();
-  };
-  const vert = (cx: number, cy: number) => {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy + s);
-    ctx.lineTo(cx + s, cy + s * 2);
-    ctx.lineTo(cx + s, cy + hh - s * 2);
-    ctx.lineTo(cx, cy + hh - s);
-    ctx.lineTo(cx - s, cy + hh - s * 2);
-    ctx.lineTo(cx - s, cy + s * 2);
-    ctx.closePath();
-    ctx.fill();
-  };
-  switch (seg) {
-    case 'a': horiz(x, y); break;
-    case 'g': horiz(x, y + hh); break;
-    case 'd': horiz(x, y + h); break;
-    case 'f': vert(x, y); break;
-    case 'b': vert(x + w, y); break;
-    case 'e': vert(x, y + hh); break;
-    case 'c': vert(x + w, y + hh); break;
+/** One bar of a seven-segment digit, `n` pixels long and three thick, with clipped ends. */
+function segment(ctx: CanvasRenderingContext2D, x: number, y: number, n: number, seg: string): void {
+  const flat = seg === 'a' || seg === 'g' || seg === 'd';
+  const ox = seg === 'b' || seg === 'c' ? n + 1 : 0;
+  const oy = seg === 'd' ? (n + 1) * 2 : seg === 'g' || seg === 'e' || seg === 'c' ? n + 1 : 0;
+  for (let i = -1; i <= 1; i++) {
+    const a = 1 + Math.abs(i);
+    const len = n + 1 - a * 2 + 1;
+    if (flat) ctx.fillRect(x + (ox + a) * PX, y + (oy + i) * PX, len * PX, PX);
+    else ctx.fillRect(x + (ox + i) * PX, y + (oy + a) * PX, PX, len * PX);
   }
 }
 
-/** Draws a string of digits (and ':') in seven-segment style, unlit segments faint. */
-function segText(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, h: number, colon = true): void {
-  const w = h * 0.5;
-  const th = h * 0.13;
-  let cx = x;
-  for (const ch of s) {
+/** Digits (and ':') in seven-segment style, unlit segments faint. `n` is the segment length in pixels. */
+function segText(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, n: number, colon = true): void {
+  let cx = snap(x);
+  const cy = snap(y);
+  for (const ch of str) {
     if (ch === ':') {
-      if (colon) {
-        ctx.fillStyle = INK;
-        ctx.fillRect(cx + w * 0.15, y + h * 0.28, th, th);
-        ctx.fillRect(cx + w * 0.15, y + h * 0.68, th, th);
-      }
-      cx += w * 0.55;
+      ctx.fillStyle = colon ? INK : DIM;
+      ctx.fillRect(cx, cy + Math.round(n * 0.5) * PX, PX * 3, PX * 3);
+      ctx.fillRect(cx, cy + Math.round(n * 1.4) * PX, PX * 3, PX * 3);
+      cx += PX * 7;
       continue;
     }
-    const lit = DIGITS[ch] ?? '';
     for (const seg of 'abcdefg') {
-      ctx.fillStyle = lit.includes(seg) ? INK : DIM;
-      segment(ctx, cx, y, w, h, th, seg);
+      ctx.fillStyle = (DIGITS[ch] ?? '').includes(seg) ? INK : DIM;
+      segment(ctx, cx, cy, n, seg);
     }
-    cx += w * 1.45;
+    cx += (n + 6) * PX;
   }
 }
 
 export class Wristpad {
   private app = 0;
-  private alpha = 0;
   private menuRequest = false;
   private press = 0;
   private stepFlash = 0;
@@ -95,19 +68,18 @@ export class Wristpad {
   }
 
   private layout(): { body: Rect; screen: Rect; side: Rect; menu: Rect; reset: Rect } {
-    const W = this.g.view.width;
-    const H = this.g.view.height;
-    const w = 214;
-    const h = 150;
-    const x = W - w - 14;
-    const y = H - h - 14;
-    const screen = { x: x + 14, y: y + 14, w: 158, h: 92 };
+    const touch = this.g.input.touchMode;
+    const w = 690;
+    const h = 420;
+    const x = (this.g.view.width - w) / 2;
+    const y = touch ? 18 : 90;
+    const screen = { x: x + 48, y: y + 48, w: 510, h: 264 };
     return {
       body: { x, y, w, h },
       screen,
-      side: { x: x + w - 34, y: y + 22, w: 30, h: 76 },
-      menu: this.owned ? { x: x + 14, y: y + h - 38, w: 92, h: 30 } : { x: W - 120, y: H - 56, w: 106, h: 42 },
-      reset: { x: screen.x + screen.w - 34, y: screen.y + screen.h - 26, w: 30, h: 22 },
+      side: { x: x + w - 105, y: y + 78, w: 75, h: 204 },
+      menu: { x: this.g.view.width / 2 - 135, y: touch ? y + h - 84 : 594, w: 270, h: touch ? 66 : 84 },
+      reset: { x: screen.x + screen.w - 126, y: screen.y + 15, w: 108, h: 48 },
     };
   }
 
@@ -129,7 +101,6 @@ export class Wristpad {
   }
 
   update(dt: number, active: boolean): void {
-    this.alpha = Math.max(0, Math.min(1, this.alpha + (active ? dt : -dt) * 6));
     this.press = Math.max(0, this.press - dt);
     this.stepFlash = Math.max(0, this.stepFlash - dt);
     if (!active || !this.g.save) return;
@@ -154,158 +125,115 @@ export class Wristpad {
   }
 
   draw(ctx: CanvasRenderingContext2D): void {
-    if (!this.g.save || this.alpha <= 0) return;
+    if (!this.g.save) return;
     const L = this.layout();
-    ctx.save();
-    ctx.globalAlpha = this.alpha;
-    if (!this.owned) {
-      this.menuKey(ctx, L.menu, 20);
-      ctx.restore();
-      return;
-    }
+    if (this.owned) this.drawPad(ctx, L);
+    else pouchIcon(ctx, this.g.view.width / 2, L.body.y + 210, 120, '#8c6474');
+    const m = L.menu;
+    button(ctx, m.x, m.y, m.w, m.h, 'MENU', { color: '#e8a848', dark: '#84501c', state: this.g.input.touching(m.x, m.y, m.w, m.h) ? 2 : 0, size: 24 });
+  }
+
+  private drawPad(ctx: CanvasRenderingContext2D, L: ReturnType<Wristpad['layout']>): void {
     const b = L.body;
-    // Strap stubs and body.
-    ctx.fillStyle = '#7a2a2a';
-    roundRect(ctx, b.x + 40, b.y - 10, b.w - 90, b.h + 20, 10);
+    // A woven strap running off both edges, then the teal case.
+    const sy = b.y + 90;
+    ctx.fillStyle = '#4c2c3c';
+    ctx.fillRect(0, snap(sy), this.g.view.width, 240);
+    ctx.fillStyle = '#c88850';
+    ctx.fillRect(0, snap(sy) + 6, this.g.view.width, 228);
+    ctx.fillStyle = '#e0a868';
+    for (let q = 0; q < this.g.view.width; q += 18) for (const dy of [21, 204]) ctx.fillRect(q, snap(sy) + dy, 12, PX);
+    ctx.fillStyle = '#1c3c48';
+    roundRect(ctx, b.x, b.y, b.w, b.h, 36);
     ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    roundRect(ctx, b.x + 3, b.y + 5, b.w, b.h, 22);
+    ctx.fillStyle = '#3c8c94';
+    roundRect(ctx, b.x + 6, b.y + 6, b.w - 12, b.h - 18, 30);
     ctx.fill();
-    ctx.fillStyle = '#c83838';
-    roundRect(ctx, b.x, b.y, b.w, b.h, 22);
-    ctx.fill();
-    ctx.fillStyle = '#e05050';
-    roundRect(ctx, b.x + 4, b.y + 4, b.w - 8, b.h - 8, 19);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    roundRect(ctx, b.x + 10, b.y + 6, b.w - 20, 10, 5);
-    ctx.fill();
+    ctx.fillStyle = '#7cc8c4';
+    ctx.fillRect(snap(b.x) + 39, snap(b.y) + 9, b.w - 78, 6);
     // Side button.
     const sd = L.side;
     const down = this.press > 0 || this.g.input.touching(sd.x, sd.y, sd.w, sd.h);
-    ctx.fillStyle = '#8a2020';
-    roundRect(ctx, sd.x, sd.y, sd.w, sd.h, 12);
-    ctx.fill();
-    ctx.fillStyle = down ? '#b83030' : '#f07070';
-    roundRect(ctx, sd.x + 3, sd.y + 3 + (down ? 3 : 0), sd.w - 6, sd.h - 10, 10);
-    ctx.fill();
+    button(ctx, sd.x, sd.y, sd.w, sd.h, '', { color: '#e8a848', dark: '#84501c', state: down ? 2 : 0 });
+    arrow(ctx, sd.x + sd.w / 2, sd.y + sd.h / 2 + (down ? 3 : 0), 0, 6, '#84501c');
     // Screen.
     const s = L.screen;
-    ctx.fillStyle = '#3a2a2a';
-    roundRect(ctx, s.x - 4, s.y - 4, s.w + 8, s.h + 8, 10);
+    ctx.fillStyle = '#1c2c30';
+    roundRect(ctx, s.x - 9, s.y - 9, s.w + 18, s.h + 18, 12);
     ctx.fill();
     ctx.fillStyle = LCD;
-    roundRect(ctx, s.x, s.y, s.w, s.h, 7);
-    ctx.fill();
-    ctx.save();
-    roundRect(ctx, s.x, s.y, s.w, s.h, 7);
-    ctx.clip();
+    ctx.fillRect(snap(s.x), snap(s.y), s.w, s.h);
+    ctx.fillStyle = '#9cb484';
+    ctx.fillRect(snap(s.x), snap(s.y), s.w, 6);
+    ctx.fillRect(snap(s.x), snap(s.y), 6, s.h);
     this.drawApp(ctx, s);
-    ctx.restore();
-    // App dots.
-    APPS.forEach((_, i) => {
-      ctx.fillStyle = i === this.app ? '#ffffff' : 'rgba(255,255,255,0.35)';
-      ctx.beginPath();
-      ctx.arc(b.x + 128 + i * 14, b.y + b.h - 23, 4, 0, Math.PI * 2);
-      ctx.fill();
+    if (!this.g.input.touchMode) APPS.forEach((_, i) => {
+      ctx.fillStyle = i === this.app ? '#f8e0a0' : '#286870';
+      ctx.fillRect(snap(s.x + s.w / 2 + (i - 1.5) * 36) - 6, snap(b.y + b.h - 63), 12, 12);
     });
-    this.menuKey(ctx, L.menu, 16);
-    ctx.restore();
-  }
-
-  private menuKey(ctx: CanvasRenderingContext2D, r: Rect, size: number): void {
-    const down = this.g.input.touching(r.x, r.y, r.w, r.h);
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    roundRect(ctx, r.x + 2, r.y + 3, r.w, r.h, r.h / 2);
-    ctx.fill();
-    ctx.fillStyle = down ? '#3a3a48' : '#4a4a5a';
-    roundRect(ctx, r.x, r.y + (down ? 2 : 0), r.w, r.h, r.h / 2);
-    ctx.fill();
-    outlined(ctx, 'MENU', r.x + r.w / 2, r.y + r.h / 2 + size * 0.36 + (down ? 2 : 0), { size, align: 'center', stroke: '#2a2a34' });
   }
 
   private drawApp(ctx: CanvasRenderingContext2D, s: Rect): void {
     const app = APPS[this.app];
     const ink = { color: INK, shadow: null } as const;
+    const mid = s.x + s.w / 2;
     if (app === 'clock') {
       const d = new Date();
-      const hh = String(d.getHours()).padStart(2, '0');
-      const mm = String(d.getMinutes()).padStart(2, '0');
-      segText(ctx, `${hh}:${mm}`, s.x + 12, s.y + 16, 44, d.getSeconds() % 2 === 0);
+      const p2 = (n: number) => String(n).padStart(2, '0');
+      segText(ctx, `${p2(d.getHours())}:${p2(d.getMinutes())}`, mid - 177, s.y + 48, 22, d.getSeconds() % 2 === 0);
       const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-      text(ctx, `${days[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}`, s.x + s.w / 2, s.y + s.h - 10, { ...ink, size: 15, align: 'center' });
+      text(ctx, `${days[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}`, mid, s.y + s.h - 21, { ...ink, size: 24, align: 'center' });
     } else if (app === 'steps') {
-      text(ctx, 'STEPS', s.x + 10, s.y + 20, { ...ink, size: 15, bold: true });
-      const n = String(Math.min(99999, this.steps())).padStart(5, '0');
-      segText(ctx, n, s.x + 10, s.y + 30, 36);
+      text(ctx, 'STEPS', s.x + 27, s.y + 51, { ...ink, size: 24 });
+      segText(ctx, String(Math.min(99999, this.steps())).padStart(5, '0'), mid - 183, s.y + 96, 20);
       if (this.stepFlash > 0) {
         ctx.fillStyle = INK;
-        ctx.beginPath();
-        ctx.arc(s.x + s.w - 14, s.y + 14, 4, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(snap(s.x) + 129, snap(s.y) + 33, 15, 15);
       }
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2;
-      roundRect(ctx, s.x + s.w - 34, s.y + s.h - 26, 30, 22, 5);
-      ctx.stroke();
-      text(ctx, 'R', s.x + s.w - 19, s.y + s.h - 9, { ...ink, size: 14, align: 'center', bold: true });
+      const r = this.layout().reset;
+      ring(ctx, r.x, r.y, r.w, r.h, 6, INK);
+      text(ctx, 'RESET', r.x + r.w / 2, r.y + 32, { ...ink, size: 16, align: 'center' });
     } else if (app === 'party') {
       const party = this.g.save.party;
       if (!party.length) {
-        text(ctx, 'NO POCKLETS', s.x + s.w / 2, s.y + s.h / 2 + 6, { ...ink, size: 15, align: 'center' });
+        text(ctx, 'NO POCKLETS', mid, s.y + s.h / 2 + 9, { ...ink, size: 24, align: 'center' });
         return;
       }
       party.forEach((c, i) => {
-        const col = i % 2;
-        const row = Math.floor(i / 2);
-        const x = s.x + 8 + col * 76;
-        const y = s.y + 10 + row * 27;
+        const x = snap(s.x + 24 + (i % 2) * 240);
+        const y = snap(s.y + 21 + Math.floor(i / 2) * 81);
         const f = c.hp / maxHp(c);
-        text(ctx, `${c.level}`, x, y + 13, { ...ink, size: 13 });
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 22, y + 3, 44, 10);
-        ctx.fillStyle = f > 0 ? INK : 'transparent';
-        ctx.fillRect(x + 24, y + 5, Math.max(0, 40 * f), 6);
-        if (f <= 0.2 && f > 0 && Math.floor(this.g.time * 3) % 2) {
-          ctx.fillStyle = hpColor(f);
-          ctx.fillRect(x + 24, y + 5, Math.max(0, 40 * f), 6);
-        }
+        text(ctx, c.nickname ?? c.species.toUpperCase(), x, y + 21, { ...ink, size: 16 });
+        text(ctx, `L${c.level}`, x + 222, y + 21, { ...ink, size: 16, align: 'right' });
+        ring(ctx, x, y + 30, 222, 24, 3, INK);
+        const low = f <= 0.2 && Math.floor(this.g.time * 3) % 2;
+        ctx.fillStyle = low ? '#6c8858' : INK;
+        if (f > 0) ctx.fillRect(x + 6, y + 36, snap(Math.max(PX, 210 * f)), 12);
       });
     } else {
       const tod = timeOfDay();
-      const cx = s.x + 44;
+      const cx = s.x + 150;
       const cy = s.y + s.h / 2;
       ctx.fillStyle = INK;
       if (tod === 'night') {
-        ctx.beginPath();
-        ctx.arc(cx, cy, 22, 0, Math.PI * 2);
-        ctx.fill();
+        disc(ctx, cx, cy, 72);
         ctx.fillStyle = LCD;
-        ctx.beginPath();
-        ctx.arc(cx + 10, cy - 7, 19, 0, Math.PI * 2);
-        ctx.fill();
+        disc(ctx, cx + 33, cy - 21, 60);
       } else {
-        ctx.beginPath();
-        ctx.arc(cx, cy, tod === 'day' ? 14 : 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = INK;
+        disc(ctx, cx, cy, 42);
+        const spin = Math.floor(this.g.time * 2) % 2 ? Math.PI / 8 : 0;
         for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2 + this.g.time * 0.3;
-          ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(a) * 19, cy + Math.sin(a) * 19);
-          ctx.lineTo(cx + Math.cos(a) * 26, cy + Math.sin(a) * 26);
-          ctx.stroke();
+          const a = (i / 8) * Math.PI * 2 + spin;
+          disc(ctx, cx + Math.cos(a) * 72, cy + Math.sin(a) * 72, 9);
         }
         if (tod !== 'day') {
           ctx.fillStyle = LCD;
-          ctx.fillRect(s.x, cy + 6, 90, 40);
+          ctx.fillRect(snap(cx - 99), snap(cy + 15), 198, 87);
           ctx.fillStyle = INK;
-          ctx.fillRect(s.x + 10, cy + 6, 70, 3);
+          ctx.fillRect(snap(cx - 99), snap(cy + 15), 198, 6);
         }
       }
-      text(ctx, tod.toUpperCase(), s.x + 112, cy + 6, { ...ink, size: 16, align: 'center', bold: true });
+      text(ctx, tod.toUpperCase(), s.x + 375, cy + 9, { ...ink, size: 24, align: 'center' });
     }
   }
 }

@@ -1,6 +1,6 @@
 /** Mounts each menu screen with a fake save for screenshots: /dev/menus.html?screen=party */
-import '@fontsource/pixelify-sans/500.css';
-import '@fontsource/pixelify-sans/700.css';
+import '@fontsource/tiny5/400.css';
+import { loadSmallFace } from '../src/gfx/pixelfont';
 import { Input } from '../src/core/input';
 import { Rng } from '../src/core/rng';
 import { View } from '../src/core/view';
@@ -22,10 +22,10 @@ import { Wristpad } from '../src/ui/wristpad';
 import type { World3D } from '../src/world/world3d';
 import type { Overworld } from '../src/world/overworld';
 
-const ui = document.getElementById('ui') as HTMLCanvasElement;
+const ui = document.getElementById('screens') as HTMLCanvasElement;
 const view = new View(ui);
 const input = new Input(ui, (x, y) => view.toLogical(x, y));
-const world = { setVisible() {}, render() {} } as unknown as World3D;
+const world = { render() {}, canvas: document.createElement('canvas') } as unknown as World3D;
 const g = new Game(view, input, world);
 const rng = new Rng(3);
 const s = newSave('Robin', 'Kai', defaultOptions());
@@ -55,11 +55,10 @@ const field: Scene = {
 };
 const pad = new Wristpad(g);
 const padScene: Scene = {
+  touchScreen: 'bottom',
   update: (dt) => pad.update(dt, true),
-  draw: (ctx) => {
-    field.draw(ctx);
-    pad.draw(ctx);
-  },
+  draw: (ctx) => field.draw(ctx),
+  drawBottom: (ctx) => pad.draw(ctx),
 };
 
 const screen = new URLSearchParams(location.search).get('screen') ?? 'party';
@@ -82,7 +81,7 @@ const open: Record<string, () => Promise<unknown>> = {
   qty: () => askQuantity(g, 20, (n) => `$${n * 200}`),
   wristpad: async () => {},
 };
-document.fonts.ready.then(() => {
+loadSmallFace().then(() => {
   void open[screen]?.();
   // Simulated key presses for deeper pages: ?keys=right,right
   const keys = (new URLSearchParams(location.search).get('keys') ?? '').split(',').filter(Boolean);

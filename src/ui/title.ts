@@ -1,16 +1,18 @@
-/** Title screen over a slow fly-around of Brightleaf Town, then New Game / Continue. */
+/** Title: the logo over a slow pan across Brightleaf Town, with the menu on the touch screen. */
+import { PX } from '../core/view';
 import { audio } from '../audio/audio';
 import type { Game, Scene } from '../game/game';
 import { hasSave, loadOptions, loadSave, newSave, type Options } from '../game/state';
-import { creatureSprite } from '../gfx/creatures';
+import { drawCreature } from '../gfx/creatures';
 import { Overworld } from '../world/overworld';
 import { MAPS } from '../world/maps';
-import { button, C, outlined, star } from './draw';
+import { bands, button, C, disc, outlined, panel, pouchIcon, ring, roundRect, snap, stripes, text } from './draw';
 import { runIntro } from './intro';
 import { openOptions } from './options';
 
 export class TitleScene implements Scene {
   showWorld = true;
+  touchScreen = 'bottom' as const;
   private t = 0;
   private stage: 'press' | 'menu' = 'press';
   private sel = 0;
@@ -19,8 +21,7 @@ export class TitleScene implements Scene {
 
   constructor(private g: Game) {
     g.world.load(MAPS.brightleaf);
-    g.world.focus.set(12, 0, 9);
-    g.world.zoom = 0.82;
+    g.world.focus.set(12, 0, 12);
     audio.playMusic('title');
   }
 
@@ -29,18 +30,16 @@ export class TitleScene implements Scene {
   }
 
   private rects(): { x: number; y: number; w: number; h: number }[] {
-    const W = this.g.view.width;
-    const H = this.g.view.height;
+    const w = 540;
+    const h = 120;
     const n = this.entries().length;
-    const w = 300;
-    const h = 62;
-    const top = H * 0.6;
-    return Array.from({ length: n }, (_, i) => ({ x: (W - w) / 2, y: top + i * (h + 12), w, h }));
+    const top = (this.g.view.height - n * 150 + 30) / 2;
+    return Array.from({ length: n }, (_, i) => ({ x: (this.g.view.width - w) / 2, y: top + i * 150, w, h }));
   }
 
   update(dt: number): void {
     this.t += dt;
-    this.g.world.orbit = Math.sin(this.t * 0.08) * 0.6;
+    this.g.world.focus.set(12 + Math.sin(this.t * 0.12) * 5, 0, 12 + Math.cos(this.t * 0.09) * 2);
     if (this.busy) return;
     const input = this.g.input;
     if (this.stage === 'press') {
@@ -97,91 +96,73 @@ export class TitleScene implements Scene {
 
   draw(ctx: CanvasRenderingContext2D): void {
     const W = this.g.view.width;
-    const H = this.g.view.height;
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, 'rgba(10,14,30,0.55)');
-    grad.addColorStop(0.5, 'rgba(10,14,30,0.15)');
-    grad.addColorStop(1, 'rgba(10,14,30,0.6)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // A Pocklet trio peeking around the logo.
-    const s = this.g.view.scale;
-    const bob = (k: number) => Math.sin(this.t * 2 + k) * 5;
-    const sz = 170;
-    ctx.drawImage(creatureSprite('sprigfawn', sz * s), W / 2 - 390, H * 0.12 + bob(0), sz, sz);
-    ctx.drawImage(creatureSprite('pupple', sz * s), W / 2 + 230, H * 0.12 + bob(2), sz, sz);
-    ctx.drawImage(creatureSprite('kindlekit', sz * s), W / 2 - 85, H * 0.02 + bob(1), sz, sz);
-
-    this.drawLogo(ctx, W / 2, H * 0.36);
-
-    if (this.stage === 'press') {
-      if (Math.floor(this.t * 1.6) % 2 === 0) outlined(ctx, 'PRESS START', W / 2, H * 0.72, { size: 32, align: 'center' });
-      outlined(ctx, 'Arrows / WASD move · Z or Enter = A · X or Esc = B · Tab = menu · Shift = run', W / 2, H - 24, { size: 16, align: 'center', bold: false });
-    } else {
-      this.entries().forEach((e, i) => {
-        const r = this.rects()[i];
-        button(ctx, r.x, r.y, r.w, r.h, e, { state: this.g.input.touching(r.x, r.y, r.w, r.h) ? 2 : i === this.sel ? 1 : 0, color: '#5a8ae0', dark: '#2a4a98', size: 26 });
-      });
-    }
-    outlined(ctx, 'An original fan-style adventure · Not affiliated with any existing franchise', W / 2, H - 6, { size: 12, align: 'center', bold: false, color: '#c8d0e0' });
+    this.drawLogo(ctx, W / 2, 222);
+    // The three partners in a row under the logo.
+    const y = 645;
+    (['sprigfawn', 'kindlekit', 'pupple'] as const).forEach((id, i) => {
+      const x = W / 2 + (i - 1) * 270;
+      ctx.fillStyle = 'rgba(16,20,40,0.4)';
+      disc(ctx, x, y - 9, 87, 15);
+      drawCreature(ctx, id, x, y - (i === 1 ? 0 : 6), 240, { t: this.t + i * 0.37 });
+    });
+    outlined(ctx, 'An original adventure', W / 2, 702, { size: 16, align: 'center' });
   }
 
+  drawBottom(ctx: CanvasRenderingContext2D): void {
+    const W = this.g.view.width;
+    const H = this.g.view.height;
+    stripes(ctx, W, H, '#4c4468', '#565074', this.t);
+    if (this.stage === 'press') {
+      pouchIcon(ctx, W / 2, 270, 126);
+      if (Math.floor(this.t * 1.6) % 2 === 0) outlined(ctx, 'PRESS START', W / 2, 498, { size: 36, align: 'center' });
+      const keys = [['Move', 'Arrows / WASD'], ['A', 'Z or Enter'], ['B', 'X or Esc'], ['Menu', 'Tab'], ['Run', 'Shift']];
+      keys.forEach(([k, v], i) => {
+        const x = 96 + (i % 3) * 273;
+        const y = 594 + Math.floor(i / 3) * 48;
+        outlined(ctx, k, x, y, { size: 16, color: C.gold });
+        outlined(ctx, v, x + 66, y, { size: 16 });
+      });
+      return;
+    }
+    this.entries().forEach((e, i) => {
+      const r = this.rects()[i];
+      button(ctx, r.x, r.y, r.w, r.h, e, { state: this.g.input.touching(r.x, r.y, r.w, r.h) ? 2 : i === this.sel ? 1 : 0, color: '#e06050', dark: '#7c2834', size: 36 });
+    });
+  }
+
+  /** The name as felt letters sewn onto a denim patch. */
   private drawLogo(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    const size = 92;
-    ctx.font = `700 ${size}px "Pixelify Sans", sans-serif`;
-    const label = 'POCKETS';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 22;
-    ctx.strokeStyle = '#1c2a5a';
-    ctx.strokeText(label, x, y);
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#f0f4ff';
-    ctx.strokeText(label, x, y);
-    const g = ctx.createLinearGradient(0, y - size, 0, y);
-    g.addColorStop(0, '#fff6b0');
-    g.addColorStop(0.5, '#ffd040');
-    g.addColorStop(1, '#f08a20');
-    ctx.fillStyle = g;
-    ctx.fillText(label, x, y);
-    const sub = 'with STUFF';
-    ctx.font = `700 ${size * 0.5}px "Pixelify Sans", sans-serif`;
-    ctx.lineWidth = 12;
-    ctx.strokeStyle = '#1c2a5a';
-    ctx.strokeText(sub, x, y + 56);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(sub, x, y + 56);
-    // Iridium plate.
-    const pw = 300;
-    const py = y + 78;
-    const pg = ctx.createLinearGradient(x - pw / 2, 0, x + pw / 2, 0);
-    pg.addColorStop(0, '#9aa4b8');
-    pg.addColorStop(0.3, '#f4f6fa');
-    pg.addColorStop(0.5, '#c8d0dc');
-    pg.addColorStop(0.75, '#ffffff');
-    pg.addColorStop(1, '#8a94a8');
-    ctx.fillStyle = '#2a3048';
-    ctx.beginPath();
-    ctx.roundRect(x - pw / 2 - 4, py - 4, pw + 8, 44, 12);
+    const w = 660;
+    panel(ctx, x - w / 2, y - 168, w, 276, { r: 15, fill: '#3c5c94', rim: '#1c2444', rimLight: '#6c94c8' });
+    ctx.fillStyle = '#446aa4';
+    for (let q = y - 150; q < y + 90; q += 6) for (let k = 0; k < 2; k++) ctx.fillRect(snap(x - w / 2 + 12), snap(q), w - 24, PX);
+    ring(ctx, x - w / 2 + 15, y - 153, w - 30, 246, 9, '#e8b860');
+    const letters: [string, string][] = [['P', '#f07060'], ['O', '#f8b048'], ['C', '#f8dc68'], ['K', '#88d070'], ['E', '#68c0e0'], ['T', '#90a0f0'], ['S', '#e088c8']];
+    const step = 78;
+    letters.forEach(([ch, col], i) => {
+      const lx = x + (i - 3) * step;
+      const ly = y - 39 + (i % 2 ? 6 : 0);
+      // Thicken the strokes: outline and shadow first, then the felt itself.
+      const thick = [[0, 0], [6, 0], [0, 6], [6, 6]];
+      for (const [dx, dy] of thick) outlined(ctx, ch, lx + dx, ly + dy + 12, { size: 96, align: 'center', color: '#1c2444', stroke: '#1c2444' });
+      for (const [dx, dy] of thick) outlined(ctx, ch, lx + dx, ly + dy, { size: 96, align: 'center', color: '#ffffff', stroke: '#ffffff' });
+      for (const [dx, dy] of thick) text(ctx, ch, lx + dx, ly + dy, { size: 96, align: 'center', color: col, shadow: null });
+    });
+    outlined(ctx, 'with STUFF', x, y + 33, { size: 36, align: 'center', stroke: '#1c2444' });
+    const pw = 261;
+    ctx.fillStyle = '#1c2444';
+    roundRect(ctx, x - pw / 2, y + 48, pw, 42, 6);
     ctx.fill();
-    ctx.fillStyle = pg;
-    ctx.beginPath();
-    ctx.roundRect(x - pw / 2, py, pw, 36, 10);
-    ctx.fill();
-    ctx.font = `700 24px "Pixelify Sans", sans-serif`;
-    ctx.fillStyle = '#3a4060';
-    ctx.fillText('IRIDIUM VERSION', x, py + 27);
-    // Glints.
-    ctx.fillStyle = C.white;
+    bands(ctx, x - pw / 2 + 3, y + 51, pw - 6, 36, ['#f4f8ff', '#c8d4e8', '#a4b4d0']);
+    text(ctx, 'IRIDIUM VERSION', x, y + 78, { size: 20, align: 'center', color: '#2c3458', shadow: null });
+    // A glint crossing the plate.
     const k = (this.t * 0.7) % 3;
     if (k < 1) {
-      ctx.globalAlpha = Math.sin(k * Math.PI);
-      star(ctx, x - pw / 2 + k * pw, py + 6, 10);
+      ctx.fillStyle = '#ffffff';
+      const gx = snap(x - pw / 2 + 12 + k * (pw - 24));
+      ctx.fillRect(gx - 6, snap(y + 57), 15, PX);
+      ctx.fillRect(gx, snap(y + 57) - 6, PX, 15);
     }
-    ctx.restore();
   }
 }
 

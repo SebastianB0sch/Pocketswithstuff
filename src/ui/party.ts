@@ -6,7 +6,7 @@ import type { Game } from '../game/game';
 import { itemUsable } from '../game/useitem';
 import { openBag } from './bag';
 import { say } from './dialog';
-import { C, button, hpBar, outlined, panel, roundRect, statusBadge, text } from './draw';
+import { button, C, disc, hpBar, outlined, panel, roundRect, statusBadge, text } from './draw';
 import { backdrop, blitCreature, btnState, MenuScene, tappedRect, type Rect } from './list';
 import { openSummary } from './summary';
 
@@ -240,11 +240,9 @@ class PartyScreen extends MenuScene<number> {
     const size = Math.min(r.h * 0.95, 120);
     const cx = r.x + 16 + size / 2;
     ctx.fillStyle = 'rgba(0,0,0,0.08)';
-    ctx.beginPath();
-    ctx.ellipse(cx, r.y + r.h - 22, size * 0.42, size * 0.12, 0, 0, Math.PI * 2);
-    ctx.fill();
+    disc(ctx, cx, r.y + r.h - 22, size * 0.42, size * 0.1);
     const bob = selected && !fainted ? Math.abs(Math.sin(this.t * 6)) * 6 : 0;
-    ctx.globalAlpha = fainted ? 0.6 : 1;
+    ctx.globalAlpha = fainted ? 0.5 : 1;
     blitCreature(this.g, ctx, c.species, cx, r.y + r.h - 16 - bob, size, { shiny: c.shiny });
     ctx.globalAlpha = 1;
 

@@ -5,7 +5,7 @@
  */
 import type { Button, Input } from '../core/input';
 import type { View } from '../core/view';
-import { C, outlined } from './draw';
+import { arrow, C, disc, outlined, roundRect } from './draw';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -20,13 +20,13 @@ export class TouchPad {
   ) {}
 
   private layout() {
-    const W = this.view.width;
     const H = this.view.height;
+    const W = this.view.width;
     return {
-      pad: { x: 120, y: H - 130, r: 96 },
-      a: { x: W - 80, y: H - 250, r: 44 },
-      b: { x: W - 170, y: H - 210, r: 38 },
-      run: { x: 120, y: H - 262, r: 30 },
+      pad: { x: 180, y: H - 180, r: 135 },
+      a: { x: W - 105, y: H - 225, r: 72 },
+      b: { x: W - 255, y: H - 135, r: 72 },
+      run: { x: W / 2, y: H - 90, r: 54 },
     };
   }
 
@@ -71,43 +71,29 @@ export class TouchPad {
   draw(ctx: CanvasRenderingContext2D): void {
     if (!this.input.touchMode) return;
     const L = this.layout();
-    ctx.save();
-    ctx.globalAlpha = 0.55;
-    // D-pad.
-    ctx.fillStyle = 'rgba(20,24,36,0.55)';
-    ctx.beginPath();
-    ctx.arc(L.pad.x, L.pad.y, L.pad.r, 0, Math.PI * 2);
-    ctx.fill();
-    const arm = L.pad.r * 0.34;
-    const len = L.pad.r * 0.78;
-    ctx.fillStyle = '#e8ecf4';
-    for (const d of ['up', 'down', 'left', 'right'] as Dir[]) {
-      ctx.save();
-      ctx.translate(L.pad.x, L.pad.y);
-      ctx.rotate({ up: 0, right: Math.PI / 2, down: Math.PI, left: -Math.PI / 2 }[d]);
-      ctx.globalAlpha = this.dir === d ? 0.95 : 0.6;
-      ctx.beginPath();
-      ctx.moveTo(-arm / 2, -arm / 2);
-      ctx.lineTo(-arm / 2, -len + arm * 0.4);
-      ctx.lineTo(0, -len);
-      ctx.lineTo(arm / 2, -len + arm * 0.4);
-      ctx.lineTo(arm / 2, -arm / 2);
-      ctx.closePath();
+    const arm = 42;
+    const { x, y, r } = L.pad;
+    for (const [c, g] of [['#2c2434', 6], ['#e8dcc8', 0]] as [string, number][]) {
+      ctx.fillStyle = c;
+      roundRect(ctx, x - r - g, y - arm - g, (r + g) * 2, (arm + g) * 2, 12);
       ctx.fill();
-      ctx.restore();
+      roundRect(ctx, x - arm - g, y - r - g, (arm + g) * 2, (r + g) * 2, 12);
+      ctx.fill();
     }
-    const round = (c: { x: number; y: number; r: number }, label: string, color: string, on: boolean) => {
-      ctx.globalAlpha = on ? 0.9 : 0.6;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      outlined(ctx, label, c.x, c.y + c.r * 0.28, { size: c.r * 0.8, align: 'center' });
+    (['right', 'down', 'left', 'up'] as Dir[]).forEach((d, i) => {
+      const ox = [1, 0, -1, 0][i] * (r - 36);
+      const oy = [0, 1, 0, -1][i] * (r - 36);
+      arrow(ctx, x + ox, y + oy, i as 0 | 1 | 2 | 3, 7, this.dir === d ? C.accent : '#8c7c80');
+    });
+    const round = (c: { x: number; y: number; r: number }, label: string, light: string, dark: string, on: boolean) => {
+      ctx.fillStyle = dark;
+      disc(ctx, c.x, c.y + 6, c.r);
+      ctx.fillStyle = light;
+      disc(ctx, c.x, c.y + (on ? 3 : -3), c.r - 6);
+      outlined(ctx, label, c.x, c.y + (label.length > 1 ? 9 : 18) + (on ? 6 : 0), { size: label.length > 1 ? 24 : 36, align: 'center', stroke: dark });
     };
-    round(L.a, 'A', C.accent, this.heldButton === 'a');
-    round(L.b, 'B', '#4878d8', this.heldButton === 'b');
-    round(L.run, this.running ? 'RUN' : 'WALK', this.running ? '#48a858' : '#606878', this.running);
-    ctx.restore();
+    round(L.a, 'A', '#e06050', '#7c2834', this.heldButton === 'a');
+    round(L.b, 'B', '#5c94d4', '#284878', this.heldButton === 'b');
+    round(L.run, this.running ? 'RUN' : 'WALK', this.running ? '#5cac68' : '#8c88a8', this.running ? '#24583c' : '#403c5c', this.running);
   }
 }

@@ -3,10 +3,10 @@ import { audio } from '../audio/audio';
 import { ITEMS, item as itemData } from '../data/items';
 import type { Game } from '../game/game';
 import { addItem } from '../game/state';
-import { say, yesNo } from './dialog';
+import { dialogBox, say, yesNo } from './dialog';
 import { panel, text, wrap } from './draw';
 import { itemIcon } from './icons';
-import { askQuantity, drawClose, ListView, MenuScene, money, rowHighlight, wantsClose, type Rect } from './list';
+import { askQuantity, backdrop, drawClose, header, ListView, MenuScene, money, rowHighlight, wantsClose, type Rect } from './list';
 
 /** Runs a whole shop visit. Mutates g.save.money and g.save.bag. */
 export async function openShop(g: Game, stock: string[]): Promise<void> {
@@ -22,7 +22,7 @@ export async function openShop(g: Game, stock: string[]): Promise<void> {
 }
 
 class ShopList extends MenuScene {
-  showWorld = true;
+  opaque = true;
   private list = new ListView(() => this.entries().length);
 
   constructor(
@@ -53,7 +53,7 @@ class ShopList extends MenuScene {
     const listR: Rect = { x: W - listW - 20, y: 74, w: listW, h: H - 74 - 180 };
     const inner: Rect = { x: listR.x + 14, y: listR.y + 28, w: listR.w - 28, h: listR.h - 52 };
     const moneyR: Rect = { x: 20, y: 74, w: 300, h: 76 };
-    const desc: Rect = { x: 20, y: H - 160, w: W - 40, h: 144 };
+    const desc: Rect = dialogBox(this.g);
     return { listR, inner, moneyR, desc };
   }
 
@@ -107,6 +107,8 @@ class ShopList extends MenuScene {
   draw(ctx: CanvasRenderingContext2D): void {
     const g = this.g;
     const L = this.layout();
+    backdrop(ctx, g, this.t, '#3f7f86', '#4a8c92');
+    header(ctx, g, this.mode === 'buy' ? 'Supply Shop: Buy' : 'Supply Shop: Sell', '#285c68');
     drawClose(ctx, g);
     const m = L.moneyR;
     panel(ctx, m.x, m.y, m.w, m.h);

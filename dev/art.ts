@@ -1,5 +1,5 @@
 /**
- * Dev contact sheet for the vector art: /dev/art.html
+ * Dev contact sheet for the sprites: /dev/art.html
  *   ?view=creatures (default) | characters | big
  *   &cell=<px>      cell size for creatures
  *   &id=<species>   for view=big

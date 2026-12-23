@@ -1,6 +1,7 @@
-/** Small vector icons for items and menu entries. */
+/** Small pixel icons for items and menu entries. */
 import { item as itemData } from '../data/items';
-import { pouchIcon, roundRect, star } from './draw';
+import { pixelArt } from '../gfx/pixelate';
+import { pouchIcon, pouchVector, roundRect, star } from './draw';
 
 const INK = '#2e2a36';
 
@@ -188,8 +189,12 @@ export function itemIcon(ctx: CanvasRenderingContext2D, id: string, x: number, y
     pouchIcon(ctx, x, y + r * 0.05, r * 0.85, POUCH_COLORS[id] ?? '#d85848');
     return;
   }
+  pixelArt(ctx, `item|${id}|${r}`, x, y, r * 1.25, (c) => itemVector(c, id, r));
+}
+
+function itemVector(ctx: CanvasRenderingContext2D, id: string, r: number): void {
+  const it = itemData(id);
   ctx.save();
-  ctx.translate(x, y);
   switch (it.use.t) {
     case 'heal': bottle(ctx, r, TONIC_COLORS[id] ?? '#b070e0'); break;
     case 'restorePP': bottle(ctx, r, '#4890e8'); break;
@@ -209,15 +214,18 @@ export type MenuIcon = 'dex' | 'party' | 'bag' | 'card' | 'save' | 'options' | '
 
 /** Icons for the start menu entries. */
 export function menuIcon(ctx: CanvasRenderingContext2D, kind: MenuIcon, x: number, y: number, r: number): void {
+  pixelArt(ctx, `menu|${kind}|${r}`, x, y, r * 1.25, (c) => menuVector(c, kind, r));
+}
+
+function menuVector(ctx: CanvasRenderingContext2D, kind: MenuIcon, r: number): void {
   ctx.save();
-  ctx.translate(x, y);
   switch (kind) {
     case 'dex':
       book(ctx, r);
       break;
     case 'party':
       ctx.restore();
-      pouchIcon(ctx, x, y, r * 0.85, '#d85848');
+      pouchVector(ctx, r * 0.85, '#d85848', 0);
       return;
     case 'bag':
       roundRect(ctx, -r * 0.75, -r * 0.4, r * 1.5, r * 1.15, r * 0.3);
@@ -301,12 +309,15 @@ export function menuIcon(ctx: CanvasRenderingContext2D, kind: MenuIcon, x: numbe
 
 /** A shiny badge medal. */
 export function badgeIcon(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, r: number, earned: boolean): void {
+  pixelArt(ctx, `badge|${id}|${r}|${earned}`, x, y, r * 1.25, (c) => badgeVector(c, id, r, earned));
+}
+
+function badgeVector(ctx: CanvasRenderingContext2D, id: string, r: number, earned: boolean): void {
   ctx.save();
-  ctx.translate(x, y);
   if (!earned) {
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillStyle = '#28344e';
     ctx.fill();
     ctx.restore();
     return;

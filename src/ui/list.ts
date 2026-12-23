@@ -5,8 +5,10 @@
  */
 import { audio } from '../audio/audio';
 import type { Game, Scene } from '../game/game';
+import { PX, type ScreenId } from '../core/view';
 import { creatureSprite } from '../gfx/creatures';
-import { C, button, outlined, panel, roundRect, stripes, text } from './draw';
+import { blit } from '../gfx/pixelate';
+import { arrow, button, C, outlined, panel, ring, roundRect, snap, stripes, text } from './draw';
 
 export interface Rect {
   x: number;
@@ -26,7 +28,7 @@ export function blitCreature(
   opts: { back?: boolean; shiny?: boolean } = {},
 ): void {
   const img = creatureSprite(id, size * g.view.scale, opts);
-  ctx.drawImage(img, cx - size / 2, bottom - size, size, size);
+  blit(ctx, img, cx - (img.width / 2) * PX, bottom - img.height * PX);
 }
 
 /** Black silhouette of a creature (for unseen dex entries and the like). */
@@ -46,7 +48,7 @@ export function blitSilhouette(g: Game, ctx: CanvasRenderingContext2D, id: strin
     x.fillRect(0, 0, c.width, c.height);
     silhouettes.set(key, c);
   }
-  ctx.drawImage(c, cx - size / 2, bottom - size, size, size);
+  blit(ctx, c, cx - (c.width / 2) * PX, bottom - c.height * PX);
 }
 
 export function inRect(x: number, y: number, r: Rect): boolean {
@@ -87,27 +89,20 @@ export function closeRect(g: Game): Rect {
 export function drawClose(ctx: CanvasRenderingContext2D, g: Game): void {
   const r = closeRect(g);
   const pressed = g.input.touching(r.x, r.y, r.w, r.h);
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.beginPath();
-  ctx.arc(r.x + r.w / 2 + 2, r.y + r.h / 2 + 3, 21, 0, Math.PI * 2);
+  const d = pressed ? PX : 0;
+  ctx.fillStyle = '#6c1c28';
+  roundRect(ctx, r.x + 3, r.y + 1, 42, 42, 9);
   ctx.fill();
-  ctx.fillStyle = pressed ? '#c03838' : '#e04848';
-  ctx.beginPath();
-  ctx.arc(r.x + r.w / 2, r.y + r.h / 2 + (pressed ? 2 : 0), 21, 0, Math.PI * 2);
+  ctx.fillStyle = pressed ? '#b83840' : '#e05058';
+  roundRect(ctx, r.x + 6, r.y + 4 + d, 36, 33, 6);
   ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 5;
-  const cx = r.x + r.w / 2;
-  const cy = r.y + r.h / 2 + (pressed ? 2 : 0);
-  ctx.beginPath();
-  ctx.moveTo(cx - 8, cy - 8);
-  ctx.lineTo(cx + 8, cy + 8);
-  ctx.moveTo(cx + 8, cy - 8);
-  ctx.lineTo(cx - 8, cy + 8);
-  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  const cx = snap(r.x + 24);
+  const cy = snap(r.y + 19 + d);
+  for (let i = -3; i <= 3; i++) {
+    ctx.fillRect(cx + i * PX - PX, cy + i * PX, PX * 2, PX);
+    ctx.fillRect(cx - i * PX - PX, cy + i * PX, PX * 2, PX);
+  }
 }
 
 /** B pressed or the ✕ tapped. */
@@ -121,20 +116,8 @@ export function wantsClose(g: Game): boolean {
 
 /** Small up/down scroll chevrons. */
 export function chevron(ctx: CanvasRenderingContext2D, x: number, y: number, up: boolean, t: number, color = C.accent): void {
-  const d = Math.sin(t * 5) * 2 * (up ? -1 : 1);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  if (up) {
-    ctx.moveTo(x - 9, y + 5 + d);
-    ctx.lineTo(x + 9, y + 5 + d);
-    ctx.lineTo(x, y - 6 + d);
-  } else {
-    ctx.moveTo(x - 9, y - 5 + d);
-    ctx.lineTo(x + 9, y - 5 + d);
-    ctx.lineTo(x, y + 6 + d);
-  }
-  ctx.closePath();
-  ctx.fill();
+  const d = Math.floor(t * 3) % 2 ? PX : 0;
+  arrow(ctx, x, y + (up ? -d : d), up ? 3 : 1, 4, color);
 }
 
 /**
@@ -221,17 +204,16 @@ export class ListView {
 
 /** Highlight behind the selected list row. */
 export function rowHighlight(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
-  ctx.fillStyle = 'rgba(255, 150, 70, 0.28)';
-  roundRect(ctx, x, y + 2, w, h - 4, 8);
+  ctx.fillStyle = '#ffd890';
+  roundRect(ctx, x, y + 3, w, h - 6, 6);
   ctx.fill();
-  ctx.strokeStyle = C.select;
-  ctx.lineWidth = 3;
-  roundRect(ctx, x, y + 2, w, h - 4, 8);
-  ctx.stroke();
+  ring(ctx, x, y + 3, w, h - 6, 6, C.select);
 }
 
 /** Base class with the bits every menu scene shares. */
 export abstract class MenuScene<R = void> implements Scene {
+  /** Menus live on the touch screen; the world or battle stays on top. */
+  screen: ScreenId = 'bottom';
   opaque = false;
   showWorld = false;
   t = 0;
@@ -288,7 +270,7 @@ class QuantityPicker extends MenuScene<number> {
   }
 
   private rect(): Rect {
-    const w = 300;
+    const w = 330;
     const h = this.label ? 190 : 160;
     return { x: 24, y: Math.max(70, this.g.view.height - h - 180), w, h };
   }

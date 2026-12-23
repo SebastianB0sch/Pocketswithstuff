@@ -117,11 +117,11 @@ class ForgetScreen extends MenuScene<number> {
       const m = moveData(id);
       panel(ctx, r.x, r.y, r.w, r.h - 6, { r: 12, shadow: false, fill: i === 4 ? '#fff4d8' : '#fbfbf6' });
       if (i === this.sel) rowHighlight(ctx, r.x + 6, r.y + 3, r.w - 12, r.h - 12);
-      typeBadge(ctx, m.type, r.x + 20, r.y + r.h / 2 - 16, 86, 26);
-      text(ctx, m.name, r.x + 122, r.y + r.h / 2 + 5, { size: 24, bold: true });
+      typeBadge(ctx, m.type, r.x + 18, r.y + r.h / 2 - 16, 86, 26);
+      text(ctx, m.name, r.x + 132, r.y + r.h / 2 + 5, { size: 24, bold: true });
       const pp = i < 4 ? this.c.moves[i].pp : m.pp;
       text(ctx, `PP ${pp}/${m.pp}`, r.x + r.w - 24, r.y + r.h / 2 + 5, { size: 21, align: 'right' });
-      if (i === 4) outlined(ctx, 'NEW', r.x + r.w - 150, r.y + r.h / 2 + 5, { size: 18, color: '#f8a030' });
+      if (i === 4) outlined(ctx, 'NEW', r.x + 24, r.y - 2, { size: 18, color: '#ffd060' });
     });
     const m = moveData(ids[this.sel]);
     const d = L.desc;

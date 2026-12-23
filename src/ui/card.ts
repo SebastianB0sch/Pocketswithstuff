@@ -1,7 +1,8 @@
 /** The trainer card. */
+import { PX } from '../core/view';
 import type { Game } from '../game/game';
 import { drawTrainerPortrait, LOOKS } from '../gfx/characters';
-import { outlined, panel, roundRect, text } from './draw';
+import { outlined, panel, roundRect, snap, text } from './draw';
 import { badgeIcon } from './icons';
 import { backdrop, drawClose, MenuScene, money, tappedRect, wantsClose } from './list';
 
@@ -23,7 +24,7 @@ class Card extends MenuScene {
     const W = this.g.view.width;
     const H = this.g.view.height;
     const w = Math.min(W - 40, 900);
-    const h = Math.min(H - 84, w * 0.62);
+    const h = Math.min(H - 84, w * 0.68);
     return { x: (W - w) / 2, y: Math.max(66, (H - h) / 2 + 10), w, h };
   }
 
@@ -38,26 +39,17 @@ class Card extends MenuScene {
     const r = this.rect();
     // Card body with a metallic sheen.
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    roundRect(ctx, r.x + 6, r.y + 8, r.w, r.h, 26);
+    roundRect(ctx, r.x + 6, r.y + 8, r.w, r.h, 15);
     ctx.fill();
-    const grad = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
-    grad.addColorStop(0, '#dfe6f0');
-    grad.addColorStop(0.5, '#f8fbff');
-    grad.addColorStop(1, '#c8d2e0');
     ctx.fillStyle = '#7a8aa8';
-    roundRect(ctx, r.x, r.y, r.w, r.h, 26);
+    roundRect(ctx, r.x, r.y, r.w, r.h, 15);
     ctx.fill();
-    ctx.fillStyle = grad;
-    roundRect(ctx, r.x + 6, r.y + 6, r.w - 12, r.h - 12, 22);
+    ctx.fillStyle = '#e4eaf2';
+    roundRect(ctx, r.x + 6, r.y + 6, r.w - 12, r.h - 12, 12);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.beginPath();
-    ctx.moveTo(r.x + r.w * 0.55, r.y + 6);
-    ctx.lineTo(r.x + r.w * 0.7, r.y + 6);
-    ctx.lineTo(r.x + r.w * 0.45, r.y + r.h - 6);
-    ctx.lineTo(r.x + r.w * 0.3, r.y + r.h - 6);
-    ctx.closePath();
-    ctx.fill();
+    // Woven sheen.
+    ctx.fillStyle = '#f4f8fc';
+    for (let y = r.y + 12; y < r.y + r.h - 12; y += 6) ctx.fillRect(snap(r.x + r.w * 0.5 - (y - r.y) * 0.4), snap(y), snap(r.w * 0.2), PX);
 
     // Header strip.
     ctx.fillStyle = '#4a6aa8';

@@ -6,7 +6,7 @@ import type { Game } from '../game/game';
 import { addItem } from '../game/state';
 import { applyItem, itemUsable } from '../game/useitem';
 import { say, yesNo } from './dialog';
-import { C, outlined, panel, roundRect, text, wrap } from './draw';
+import { C, disc, outlined, panel, ring, roundRect, text, wrap } from './draw';
 import { itemIcon } from './icons';
 import { askQuantity, backdrop, drawClose, header, ListView, MenuScene, rowHighlight, tappedRect, wantsClose, type Rect } from './list';
 import { openParty } from './party';
@@ -185,10 +185,7 @@ class Bag extends MenuScene<BagResult> {
       roundRect(ctx, r.x, r.y, r.w, r.h, 12);
       ctx.fill();
       if (on) {
-        ctx.strokeStyle = C.select;
-        ctx.lineWidth = 4;
-        roundRect(ctx, r.x, r.y, r.w, r.h, 12);
-        ctx.stroke();
+        ring(ctx, r.x, r.y, r.w, r.h, 12, C.select, 2);
       }
       itemIcon(ctx, POCKETS[i].icon, r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h) * 0.32);
     });
@@ -200,9 +197,7 @@ class Bag extends MenuScene<BagResult> {
     if (id) {
       const r = Math.min(64, l.w * 0.16);
       ctx.fillStyle = 'rgba(0,0,0,0.06)';
-      ctx.beginPath();
-      ctx.arc(l.x + l.w / 2, iconY + 20, r * 1.35, 0, Math.PI * 2);
-      ctx.fill();
+      disc(ctx, l.x + l.w / 2, iconY + 20, r * 1.35);
       itemIcon(ctx, id, l.x + l.w / 2, iconY + 20, r);
       const it = itemData(id);
       const dy = iconY + 20 + r * 1.35 + 20;

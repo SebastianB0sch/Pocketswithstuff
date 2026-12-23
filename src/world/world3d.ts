@@ -1,24 +1,29 @@
 /**
- * The overworld in real 3D, staged like DS-era games: a low-poly, flat-shaded
- * tile world seen through a steep, narrow perspective camera, with the people as
- * camera-facing billboards. It renders at the canvas' full pixel size, so it scales
- * to any display; billboard textures are re-painted when the resolution changes.
+ * The overworld in real 3D, staged like DS-era games: a low-poly tile world with pixel
+ * textures seen through a tilted, narrow camera, with people and scenery as sprites.
+ * It renders at the top screen's own 320x240 pixels, and every sprite is placed on
+ * whole pixels at its native size, so the pixel art stays intact in the 3D scene.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Rng } from '../core/rng';
-import type { View } from '../core/view';
+import { SCREEN_H, SCREEN_W, type View } from '../core/view';
 import type { Facing } from '../game/state';
 import { drawCharacter, LOOKS } from '../gfx/characters';
-import { pouchIcon } from '../ui/draw';
+import { pixelate } from '../gfx/pixelate';
+import { pouchVector } from '../ui/draw';
 import { charAt, LEGEND, mapSize, type Building, type MapDef, type Obj } from './mapdef';
-import { brickTexture, groundAtlas, groundUV, paintedTexture, roofTexture, sidingTexture, signTexture, wallpaperTexture, waterTexture } from './textures';
+import { PROPS, paintProp } from './props';
+import { facadeTexture, flatRoofTexture, fringeTexture, grassTopTexture, groundAtlas, groundUV, hedgeTexture, paintedTexture, pixelTexture, rockTexture, roofTexture, TILE_H, TILE_W, wallpaperTexture, waterTexture } from './textures';
 
-const PITCH = THREE.MathUtils.degToRad(52);
-const DIST = 15.5;
-const FOV = 28;
-const ACTOR_W = 1.15;
-const ACTOR_H = 1.45;
+/** Tilt that foreshortens the ground to TILE_H / TILE_W. */
+const PITCH = Math.asin(TILE_H / TILE_W);
+const FOV = 24;
+/** Far enough that a tile at the focus is TILE_W pixels wide. */
+const DIST = SCREEN_H / TILE_W / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+const ACTOR_W = 24;
+const ACTOR_H = 32;
+/** Screen pixels per unit of height. */
+const RISE = TILE_W * Math.cos(PITCH);
 const FACINGS: Facing[] = ['down', 'up', 'left', 'right'];
 
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night';
@@ -31,11 +36,11 @@ export function timeOfDay(d = new Date()): TimeOfDay {
   return 'night';
 }
 
-const LIGHTING: Record<TimeOfDay, { sky: number; ground: number; hemi: number; sun: number; sunColor: number; bg: number; lamps: number }> = {
-  morning: { sky: 0xfff0e0, ground: 0x8a9a70, hemi: 1.15, sun: 1.6, sunColor: 0xffe8c8, bg: 0xbfe0f0, lamps: 0.1 },
-  day: { sky: 0xffffff, ground: 0x8aa070, hemi: 1.2, sun: 1.8, sunColor: 0xfff8ec, bg: 0xb8e0f8, lamps: 0 },
-  evening: { sky: 0xfff0e4, ground: 0x8a8070, hemi: 1.25, sun: 1.45, sunColor: 0xffd8b8, bg: 0xf0b890, lamps: 0.7 },
-  night: { sky: 0x8090d0, ground: 0x404868, hemi: 0.9, sun: 0.6, sunColor: 0xa8b8ff, bg: 0x202840, lamps: 1 },
+const LIGHTING: Record<TimeOfDay, { sky: number; ground: number; hemi: number; sun: number; sunColor: number; bg: number; lamps: number; tint: number }> = {
+  morning: { sky: 0xfff4e4, ground: 0x9aa880, hemi: 1.7, sun: 1.7, sunColor: 0xffecd0, bg: 0x2c6a4a, lamps: 0, tint: 0xfff6e8 },
+  day: { sky: 0xffffff, ground: 0xa0b088, hemi: 1.8, sun: 1.8, sunColor: 0xfffaf0, bg: 0x2c6a4a, lamps: 0, tint: 0xffffff },
+  evening: { sky: 0xffdcc0, ground: 0x907868, hemi: 1.6, sun: 1.5, sunColor: 0xffb884, bg: 0x4a4a3c, lamps: 0.7, tint: 0xffd0a8 },
+  night: { sky: 0x8c9cf0, ground: 0x4c5488, hemi: 1.6, sun: 0.9, sunColor: 0x98acff, bg: 0x182848, lamps: 1, tint: 0x98a4ec },
 };
 
 // ---------------------------------------------------------------------------
@@ -70,8 +75,6 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 const box = (w: number, h: number, d: number, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0) => at(tint(new THREE.BoxGeometry(w, h, d), color), x, y + h / 2, z);
-const cyl = (rt: number, rb: number, h: number, seg: number, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0) => at(tint(new THREE.CylinderGeometry(rt, rb, h, seg), color), x, y + h / 2, z);
-const cone = (r: number, h: number, seg: number, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0, ry = 0) => at(tint(new THREE.ConeGeometry(r, h, seg), color), x, y + h / 2, z, ry);
 const ball = (r: number, detail: number, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) => at(tint(new THREE.IcosahedronGeometry(r, detail), color), x, y, z, 0, sx, sy, sz);
 
 /** Template geometry for each instanced prop, built once. */
@@ -82,55 +85,6 @@ function template(obj: Obj): THREE.BufferGeometry | null {
   if (hit) return hit;
   let g: THREE.BufferGeometry | null = null;
   switch (obj) {
-    case 'tree':
-      g = merge([
-        cyl(0.11, 0.15, 0.45, 6, 0x7a5030),
-        cone(0.62, 0.85, 8, 0x2a6e3a, 0, 0.35),
-        cone(0.5, 0.75, 8, 0x348040, 0, 0.75),
-        cone(0.34, 0.62, 8, 0x40944a, 0, 1.12),
-      ]);
-      break;
-    case 'snowtree':
-      g = merge([
-        cyl(0.11, 0.15, 0.45, 6, 0x7a5030),
-        cone(0.62, 0.85, 8, 0x2f6a4a, 0, 0.35),
-        cone(0.64, 0.25, 8, 0xf4f8ff, 0, 0.72),
-        cone(0.5, 0.75, 8, 0x3a7a54, 0, 0.75),
-        cone(0.5, 0.22, 8, 0xf4f8ff, 0, 1.1),
-        cone(0.34, 0.62, 8, 0xe8f0fa, 0, 1.12),
-      ]);
-      break;
-    case 'snowtall': {
-      const parts: THREE.BufferGeometry[] = [];
-      const rng = new Rng(5);
-      for (let i = 0; i < 9; i++) {
-        const x = (rng.next() - 0.5) * 0.8;
-        const z = (rng.next() - 0.5) * 0.8;
-        parts.push(cone(0.09, 0.4 + rng.next() * 0.2, 3, i % 3 ? 0x6aa08a : 0xdce8f0, x, 0, z, rng.next() * 3));
-      }
-      g = merge(parts);
-      break;
-    }
-    case 'roundtree':
-      g = merge([
-        cyl(0.1, 0.14, 0.6, 6, 0x7a5030),
-        ball(0.55, 1, 0x3f8f3c, 0, 1.0, 0, 1, 0.9, 1),
-        ball(0.36, 1, 0x4ea446, 0.18, 1.3, 0.12),
-        ball(0.3, 1, 0x58b04e, -0.2, 1.2, 0.18),
-      ]);
-      break;
-    case 'mountain':
-      g = merge([box(1.0, 1.35, 1.0, 0x9c8462), box(1.02, 0.12, 1.02, 0x76a04c, 0, 1.33)]);
-      break;
-    case 'cliff':
-      g = merge([box(1.0, 0.6, 1.0, 0xa08868), box(1.02, 0.1, 1.02, 0x7cb050, 0, 0.58)]);
-      break;
-    case 'rock':
-      g = merge([ball(0.38, 0, 0x9a9aa4, 0, 0.26, 0, 1.1, 0.8, 1)]);
-      break;
-    case 'boulder':
-      g = merge([ball(0.48, 0, 0x8c7a66, 0, 0.36, 0, 1.05, 0.85, 1)]);
-      break;
     case 'fence':
       g = merge([
         box(0.1, 0.6, 0.1, 0xf4ecdc, -0.42),
@@ -139,40 +93,8 @@ function template(obj: Obj): THREE.BufferGeometry | null {
         box(1.0, 0.09, 0.06, 0xece2cc, 0, 0.18),
       ]);
       break;
-    case 'hedge':
-      g = merge([box(0.98, 0.55, 0.9, 0x3c8a3a), box(0.9, 0.12, 0.82, 0x4ea446, 0, 0.55)]);
-      break;
-    case 'tall': {
-      const parts: THREE.BufferGeometry[] = [];
-      const rng = new Rng(4);
-      for (let i = 0; i < 9; i++) {
-        const x = (rng.next() - 0.5) * 0.8;
-        const z = (rng.next() - 0.5) * 0.8;
-        parts.push(cone(0.09, 0.42 + rng.next() * 0.22, 3, i % 3 ? 0x3d9a3a : 0x5cb84a, x, 0, z, rng.next() * 3));
-      }
-      g = merge(parts);
-      break;
-    }
-    case 'flowers': {
-      const parts: THREE.BufferGeometry[] = [];
-      const colors = [0xf05860, 0xf8d040, 0xffffff, 0xf890c8];
-      const spots = [[-0.25, -0.22], [0.22, -0.18], [-0.18, 0.24], [0.26, 0.26]];
-      spots.forEach(([x, z], i) => {
-        parts.push(cyl(0.015, 0.015, 0.16, 3, 0x3c8a30, x, 0, z));
-        parts.push(cyl(0.09, 0.09, 0.04, 6, colors[i], x, 0.16, z));
-        parts.push(cyl(0.035, 0.035, 0.05, 5, 0xf8e070, x, 0.17, z));
-      });
-      g = merge(parts);
-      break;
-    }
-    case 'sign':
-      g = merge([box(0.08, 0.5, 0.08, 0x7a5030), box(0.62, 0.38, 0.07, 0x9a6a3a, 0, 0.4), box(0.54, 0.3, 0.02, 0xd8b880, 0, 0.44, 0.04)]);
-      break;
-    case 'lamp':
-      g = merge([cyl(0.05, 0.07, 1.4, 6, 0x404858), box(0.24, 0.24, 0.24, 0x404858, 0, 1.4), box(0.18, 0.18, 0.18, 0xfff0b0, 0, 1.43)]);
-      break;
     case 'ledge':
-      g = merge([box(1.0, 0.22, 0.4, 0x8c6c48, 0, 0, 0.3), box(1.0, 0.04, 0.42, 0x7cc85a, 0, 0.22, 0.29)]);
+      g = merge([box(1.0, 0.34, 0.4, 0x94704c, 0, 0, 0.3), box(1.0, 0.06, 0.42, 0x6c4c34, 0, 0, 0.32), box(1.0, 0.08, 0.44, 0x8cd070, 0, 0.32, 0.29)]);
       break;
     case 'bridge':
       g = merge([
@@ -182,7 +104,7 @@ function template(obj: Obj): THREE.BufferGeometry | null {
       ]);
       break;
     case 'counter':
-      g = merge([box(1.0, 0.78, 0.9, 0xf0f0f4), box(1.02, 0.08, 0.94, 0xd84850, 0, 0.76)]);
+      g = merge([box(1.0, 0.78, 0.9, 0xd8b088), box(1.0, 0.1, 0.92, 0x986040, 0, 0.0), box(1.0, 0.3, 0.92, 0xc49870, 0, 0.26), box(1.0, 0.08, 0.96, 0x4c9c98, 0, 0.76), box(1.0, 0.09, 0.62, 0x64b4ac, 0, 0.76, -0.06)]);
       break;
     case 'pc':
       g = merge([box(0.7, 0.95, 0.55, 0xc8ccd8, 0, 0, -0.1), box(0.5, 0.36, 0.02, 0x58b0f0, 0, 0.5, 0.18), box(0.6, 0.1, 0.3, 0x9098a8, 0, 0.3, 0.22)]);
@@ -216,7 +138,7 @@ function template(obj: Obj): THREE.BufferGeometry | null {
       break;
     case 'table':
       g = merge([
-        box(0.92, 0.08, 0.92, 0xb07840, 0, 0.55),
+        box(1.0, 0.08, 0.94, 0xa06c3c, 0, 0.55), box(1.0, 0.09, 0.7, 0xc89058, 0, 0.55, 0),
         box(0.08, 0.55, 0.08, 0x8a5a34, -0.38, 0, -0.38),
         box(0.08, 0.55, 0.08, 0x8a5a34, 0.38, 0, -0.38),
         box(0.08, 0.55, 0.08, 0x8a5a34, -0.38, 0, 0.38),
@@ -225,9 +147,6 @@ function template(obj: Obj): THREE.BufferGeometry | null {
       break;
     case 'chair':
       g = merge([box(0.5, 0.06, 0.5, 0xb07840, 0, 0.35), box(0.5, 0.45, 0.06, 0xa06a38, 0, 0.35, -0.22), box(0.06, 0.35, 0.06, 0x8a5a34, -0.2, 0, 0.2), box(0.06, 0.35, 0.06, 0x8a5a34, 0.2, 0, 0.2)]);
-      break;
-    case 'plant':
-      g = merge([cyl(0.2, 0.15, 0.32, 8, 0xc06838), ball(0.32, 1, 0x48a048, 0, 0.6, 0), ball(0.2, 1, 0x5cb85a, 0.12, 0.8, 0.08)]);
       break;
     case 'tv':
       g = merge([box(0.9, 0.42, 0.5, 0x8a5a34), box(0.75, 0.5, 0.35, 0x303038, 0, 0.42), box(0.62, 0.38, 0.02, 0x60d0f0, 0, 0.48, 0.18)]);
@@ -245,9 +164,6 @@ function template(obj: Obj): THREE.BufferGeometry | null {
         box(0.4, 0.2, 0.02, 0x50e090, 0, 0.55, 0.16),
       ]);
       break;
-    case 'statue':
-      g = merge([box(0.8, 0.4, 0.8, 0xc0c0c8), ball(0.35, 0, 0xb0a890, 0, 0.75, 0), cone(0.2, 0.4, 5, 0xb0a890, 0, 0.95)]);
-      break;
     case 'machine':
       g = merge([box(0.9, 1.2, 0.7, 0xb8c0d0, 0, 0, -0.1), box(0.5, 0.3, 0.02, 0x60e0a0, 0, 0.7, 0.26), box(0.1, 0.1, 0.03, 0xf05050, 0.3, 0.3, 0.26)]);
       break;
@@ -255,7 +171,7 @@ function template(obj: Obj): THREE.BufferGeometry | null {
       g = merge([box(0.85, 0.7, 0.85, 0xb88850), box(0.87, 0.08, 0.87, 0x8a5a34, 0, 0.35)]);
       break;
     case 'mat':
-      g = merge([box(0.9, 0.02, 0.8, 0xd04848, 0, 0, 0.05)]);
+      g = merge([box(0.9, 0.02, 0.8, 0x3c7880, 0, 0, 0.05), box(0.74, 0.03, 0.62, 0x58a0a0, 0, 0, 0.05)]);
       break;
     default:
       g = null;
@@ -264,58 +180,83 @@ function template(obj: Obj): THREE.BufferGeometry | null {
   return g;
 }
 
-/** Objects whose vertices sway in the wind. */
-const SWAY: Obj[] = ['tall', 'flowers', 'snowtall'];
-
 // ---------------------------------------------------------------------------
-// Actors (people and items as billboards)
+// Sprites in the 3D scene
 
-const TMP_DIR = new THREE.Vector3();
-const TMP_RIGHT = new THREE.Vector3();
+/** Day/night colour multiplied into every sprite. */
+const spriteTint = { value: new THREE.Color(1, 1, 1) };
+const swayTime = { value: 0 };
 
-const atlasCache = new Map<string, { tex: THREE.CanvasTexture; px: number }>();
+/**
+ * A camera-facing sprite drawn at exactly one texel per screen pixel. The foot point is
+ * projected and rounded to a pixel; depth is taken from an upright plane through it, so
+ * walls and other sprites still overlap correctly.
+ */
+function spriteMaterial(map: THREE.Texture, w: number, h: number, sway = false): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { map: { value: map }, size: { value: new THREE.Vector2(w, h) }, frame: { value: new THREE.Vector4(0, 0, 1, 1) }, tint: spriteTint, time: swayTime },
+    vertexShader: `
+      uniform vec2 size; uniform vec4 frame; uniform float time;
+      varying vec2 vUv;
+      void main() {
+        mat4 m = modelMatrix;
+        #ifdef USE_INSTANCING
+          m = m * instanceMatrix;
+        #endif
+        vec4 foot = m * vec4(0.0, 0.0, 0.0, 1.0);
+        vec4 clip = projectionMatrix * viewMatrix * foot;
+        vec2 res = vec2(${SCREEN_W}.0, ${SCREEN_H}.0);
+        vec2 px = floor((clip.xy / clip.w * 0.5 + 0.5) * res + 0.5);
+        vec2 off = floor(vec2(position.x * size.x * length(m[0].xyz), position.y * size.y * length(m[1].xyz)) + 0.5);
+        ${sway ? 'off.x += position.y * floor(1.4 * sin(time * 2.0 + foot.x * 0.8 + foot.z * 0.6) + 0.5);' : ''}
+        vec4 up = projectionMatrix * viewMatrix * (foot + vec4(0.0, off.y / ${RISE.toFixed(4)}, 0.1, 0.0));
+        gl_Position = vec4(((px + off) / res * 2.0 - 1.0) * clip.w, up.z / up.w * clip.w, clip.w);
+        vUv = frame.xy + uv * frame.zw;
+      }`,
+    fragmentShader: `
+      uniform sampler2D map; uniform vec3 tint;
+      varying vec2 vUv;
+      void main() {
+        vec4 c = texture2D(map, vUv);
+        if (c.a < 0.5) discard;
+        gl_FragColor = vec4(c.rgb * tint, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
 
-function characterAtlas(look: string, framePx: number): THREE.CanvasTexture {
+/** Unit quad standing on its foot point. */
+const spriteQuad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+
+const atlasCache = new Map<string, THREE.CanvasTexture>();
+
+function characterAtlas(look: string): THREE.CanvasTexture {
   const hit = atlasCache.get(look);
-  if (hit && hit.px === framePx) return hit.tex;
-  hit?.tex.dispose();
-  const fw = Math.round(framePx * (ACTOR_W / ACTOR_H));
-  const fh = framePx;
+  if (hit) return hit;
   const c = document.createElement('canvas');
-  c.width = fw * 4;
-  c.height = fh * 4;
+  c.width = ACTOR_W * 4;
+  c.height = ACTOR_H * 4;
   const ctx = c.getContext('2d')!;
   const L = LOOKS[look] ?? LOOKS.boy;
   FACINGS.forEach((f, row) => {
     for (let frame = 0; frame < 4; frame++) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(frame * fw, row * fh, fw, fh);
-      ctx.clip();
-      drawCharacter(ctx, L, f, frame as 0 | 1 | 2 | 3, frame * fw + fw / 2, row * fh + fh * 0.97, fh * 0.92);
-      ctx.restore();
+      const img = pixelate(ACTOR_W, ACTOR_H, (v) => drawCharacter(v, L, f, frame as 0 | 1 | 2 | 3, ACTOR_W / 2, ACTOR_H - 1, ACTOR_H - 2));
+      ctx.drawImage(img, frame * ACTOR_W, row * ACTOR_H);
     }
   });
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.repeat.set(0.25, 0.25);
-  atlasCache.set(look, { tex, px: framePx });
+  const tex = pixelTexture(c);
+  atlasCache.set(look, tex);
   return tex;
 }
 
-let shadowTex: THREE.CanvasTexture | null = null;
 function blobShadow(): THREE.CanvasTexture {
-  if (shadowTex) return shadowTex;
-  shadowTex = paintedTexture('blob', 128, 128, (ctx, w, h) => {
-    const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-    g.addColorStop(0, 'rgba(0,0,0,0.42)');
-    g.addColorStop(0.65, 'rgba(0,0,0,0.3)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-  }, false);
-  return shadowTex;
+  return paintedTexture('blob', 16, 10, (ctx, w, h) => {
+    ctx.fillStyle = 'rgba(20,24,48,0.38)';
+    for (let y = 0; y < h; y++) {
+      const half = Math.round((w / 2) * Math.sqrt(1 - ((y + 0.5 - h / 2) / (h / 2)) ** 2));
+      ctx.fillRect(w / 2 - half, y, half * 2, 1);
+    }
+  });
 }
 
 export class Actor {
@@ -328,71 +269,42 @@ export class Actor {
   frame = 0;
   visible = true;
   readonly group = new THREE.Group();
-  private mesh: THREE.Mesh;
+  private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private shadow: THREE.Mesh;
-  private tex: THREE.Texture;
-  private look: string;
 
-  constructor(
-    private world: World3D,
-    look: string,
-  ) {
-    this.look = look;
-    this.tex = characterAtlas(look, world.framePx()).clone();
-    const geo = new THREE.PlaneGeometry(ACTOR_W, ACTOR_H / Math.cos(PITCH));
-    geo.translate(0, ACTOR_H / Math.cos(PITCH) / 2, 0);
-    const mat = new THREE.MeshBasicMaterial({ map: this.tex, alphaTest: 0.5, alphaToCoverage: true });
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.matrixAutoUpdate = false;
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.5), new THREE.MeshBasicMaterial({ map: blobShadow(), transparent: true, depthWrite: false }));
-    sh.rotation.x = -Math.PI / 2;
-    sh.position.y = 0.015;
-    this.shadow = sh;
-    this.group.add(this.mesh, sh);
+  constructor(private look: string) {
+    this.mesh = new THREE.Mesh(spriteQuad, spriteMaterial(characterAtlas(look), ACTOR_W, ACTOR_H));
+    this.mesh.frustumCulled = false;
+    this.shadow = flatShadow(0.75, 0.5);
+    this.group.add(this.mesh, this.shadow);
   }
 
   setLook(look: string): void {
     if (look === this.look) return;
     this.look = look;
-    this.refreshTexture();
+    this.mesh.material.uniforms.map.value = characterAtlas(look);
   }
 
-  refreshTexture(): void {
-    const old = this.tex;
-    this.tex = characterAtlas(this.look, this.world.framePx()).clone();
-    (this.mesh.material as THREE.MeshBasicMaterial).map = this.tex;
-    old.dispose();
-  }
-
-  /**
-   * Places the billboard. Upright planes seen through a pitched perspective camera
-   * lean outward away from the screen centre; a horizontal shear proportional to
-   * height cancels that so people stand straight wherever they are on screen.
-   */
-  sync(camera: THREE.PerspectiveCamera): void {
+  sync(): void {
     this.group.visible = this.visible;
-    const wx = this.x + 0.5;
-    const wz = this.y + 0.5;
-    this.group.position.set(wx, 0, wz);
-    const dir = camera.getWorldDirection(TMP_DIR);
-    const depth = (wx - camera.position.x) * dir.x + (0 - camera.position.y) * dir.y + (wz - camera.position.z) * dir.z;
-    const right = TMP_RIGHT.crossVectors(dir, camera.up).normalize();
-    const side = (wx - camera.position.x) * right.x + (wz - camera.position.z) * right.z;
-    const k = depth > 0.1 ? (side * dir.y) / depth : 0;
-    // Nudged towards the camera so it wins against the ground it stands on.
-    this.mesh.matrix.set(1, k, 0, 0, 0, 1, 0, this.lift, 0, 0, 1, 0.12, 0, 0, 0, 1);
-    this.mesh.matrixWorldNeedsUpdate = true;
+    this.group.position.set(this.x + 0.5, 0, this.y + 0.62);
+    this.mesh.position.y = this.lift;
     const row = FACINGS.indexOf(this.facing);
-    this.tex.offset.set((this.frame % 4) * 0.25, 1 - (row + 1) * 0.25);
+    this.mesh.material.uniforms.frame.value.set((this.frame % 4) * 0.25, 1 - (row + 1) * 0.25, 0.25, 0.25);
     const s = 1 - Math.min(0.4, this.lift * 0.6);
     this.shadow.scale.set(s, s, 1);
   }
 
   dispose(): void {
-    this.tex.dispose();
-    (this.mesh.material as THREE.Material).dispose();
-    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
   }
+}
+
+function flatShadow(w: number, d: number): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: blobShadow(), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.015;
+  return m;
 }
 
 // ---------------------------------------------------------------------------
@@ -417,9 +329,8 @@ export class World3D {
   private mapGroup = new THREE.Group();
   private actors = new Set<Actor>();
   private time = 0;
-  private swayUniform = { value: 0 };
   private water: THREE.Texture | null = null;
-  private lampMats: THREE.MeshBasicMaterial[] = [];
+  private lampMats: THREE.SpriteMaterial[] = [];
   private rustles: Rustle[] = [];
   private tallIndex = new Map<string, { mesh: THREE.InstancedMesh; index: number }>();
   private items = new Map<string, THREE.Object3D>();
@@ -430,35 +341,18 @@ export class World3D {
     readonly canvas: HTMLCanvasElement,
     private view: View,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene.add(this.hemi, this.sun, this.sun.target, this.mapGroup);
     this.sun.position.set(-4, 10, 6);
-    view.onResize(() => this.resize());
-    this.resize();
-  }
-
-  /** Billboard frame height in texture pixels, matched to how big people appear on screen. */
-  framePx(): number {
-    const tilesTall = 2 * DIST * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / this.zoom;
-    const pxPerUnit = this.view.pixelH / tilesTall;
-    return Math.min(640, Math.max(96, Math.round((pxPerUnit * ACTOR_H) / 16) * 16));
-  }
-
-  resize(): void {
-    this.renderer.setSize(this.view.pixelW, this.view.pixelH, false);
-    this.camera.aspect = this.view.pixelW / this.view.pixelH;
+    this.renderer.setSize(SCREEN_W, SCREEN_H, false);
+    this.camera.aspect = SCREEN_W / SCREEN_H;
     this.camera.updateProjectionMatrix();
-    for (const a of this.actors) a.refreshTexture();
-  }
-
-  setVisible(v: boolean): void {
-    this.canvas.style.visibility = v ? 'visible' : 'hidden';
   }
 
   addActor(look: string): Actor {
-    const a = new Actor(this, look);
+    const a = new Actor(look);
     this.actors.add(a);
     this.mapGroup.add(a.group);
     return a;
@@ -498,7 +392,7 @@ export class World3D {
     for (const a of this.actors) this.removeActor(a);
     this.mapGroup.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.geometry && !templates.has(m.geometry as unknown as Obj)) m.geometry.dispose?.();
+      if (m.geometry && m.geometry !== spriteQuad) m.geometry.dispose?.();
     });
     this.scene.remove(this.mapGroup);
     this.mapGroup = new THREE.Group();
@@ -512,13 +406,12 @@ export class World3D {
     const { w, h } = mapSize(map);
     const mx = map.outdoor ? 16 : 0;
     const my = map.outdoor ? 12 : 0;
-    const rng = new Rng(map.id.length * 131 + w * 7 + h);
     const cells: { x: number; y: number; ch: string }[] = [];
     for (let y = -my; y < h + my; y++) for (let x = -mx; x < w + mx; x++) cells.push({ x, y, ch: charAt(map, x, y) });
 
-    this.buildGround(map, cells, rng);
+    this.buildGround(map, cells);
     this.buildWater(map, cells);
-    this.buildProps(map, cells, rng);
+    this.buildProps(map, cells);
     for (const b of map.buildings ?? []) this.mapGroup.add(buildBuilding(b));
     if (!map.outdoor) this.buildWalls(map, cells);
     for (const it of itemBalls) {
@@ -530,27 +423,47 @@ export class World3D {
     this.applyLighting();
   }
 
-  private buildGround(map: MapDef, cells: { x: number; y: number; ch: string }[], rng: Rng): void {
+  private buildGround(map: MapDef, cells: { x: number; y: number; ch: string }[]): void {
     const pos: number[] = [];
     const uv: number[] = [];
-    const col: number[] = [];
     for (const { x, y, ch } of cells) {
       const info = LEGEND[ch] ?? LEGEND[' '];
       if (info.obj === 'water' || (ch === ' ' && !map.outdoor)) continue;
-      const [u0, v0, u1, v1] = groundUV(info.ground);
+      const [u0, v0, u1, v1] = groundUV(info.ground, x, y);
       const x0 = x, x1 = x + 1, z0 = y, z1 = y + 1;
       pos.push(x0, 0, z0, x0, 0, z1, x1, 0, z1, x0, 0, z0, x1, 0, z1, x1, 0, z0);
       uv.push(u0, v1, u0, v0, u1, v0, u0, v1, u1, v0, u1, v1);
-      const k = 0.95 + rng.next() * 0.07;
-      for (let i = 0; i < 6; i++) col.push(k, k, k);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.computeVertexNormals();
-    const mat = new THREE.MeshLambertMaterial({ map: groundAtlas(this.renderer), vertexColors: true });
-    this.mapGroup.add(new THREE.Mesh(g, mat));
+    this.mapGroup.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: groundAtlas() })));
+    if (map.outdoor) for (const kind of ['grass', 'snow'] as const) this.buildFringe(map, cells, kind);
+  }
+
+  /** Lets grass (or snow) spill raggedly over the edge of paths, paving and sand. */
+  private buildFringe(map: MapDef, cells: { x: number; y: number; ch: string }[], kind: 'grass' | 'snow'): void {
+    const groundAt = (x: number, y: number) => LEGEND[charAt(map, x, y)]?.ground;
+    const covers = (g?: string) => g === kind || (kind === 'grass' && g === 'tallbase');
+    const pos: number[] = [];
+    const uv: number[] = [];
+    for (const { x, y, ch } of cells) {
+      if (covers(LEGEND[ch]?.ground) || LEGEND[ch]?.obj === 'water') continue;
+      [[0, -1], [1, 0], [0, 1], [-1, 0]].forEach(([dx, dy], side) => {
+        if (!covers(groundAt(x + dx, y + dy))) return;
+        const h = 0.004 + side * 0.001;
+        pos.push(x, h, y, x, h, y + 1, x + 1, h, y + 1, x, h, y, x + 1, h, y + 1, x + 1, h, y);
+        const u0 = side / 4 + 0.0005, u1 = (side + 1) / 4 - 0.0005;
+        uv.push(u0, 1, u0, 0, u1, 0, u0, 1, u1, 0, u1, 1);
+      });
+    }
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    this.mapGroup.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: fringeTexture(kind), alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })));
   }
 
   private buildWater(map: MapDef, cells: { x: number; y: number; ch: string }[]): void {
@@ -584,7 +497,17 @@ export class World3D {
     this.mapGroup.add(new THREE.Mesh(bg, new THREE.MeshLambertMaterial({ color: 0xc8a870, side: THREE.DoubleSide })));
   }
 
-  private buildProps(map: MapDef, cells: { x: number; y: number; ch: string }[], rng: Rng): void {
+  /** Lamp halos that light up in the evening. */
+  private addGlow(x: number, y: number): void {
+    const mat = new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
+    const sp = new THREE.Sprite(mat);
+    sp.position.set(x + 0.5, 2.1, y + 0.6);
+    sp.scale.set(3.2, 3.2, 1);
+    this.lampMats.push(mat);
+    this.mapGroup.add(sp);
+  }
+
+  private buildProps(map: MapDef, cells: { x: number; y: number; ch: string }[]): void {
     const byObj = new Map<Obj, { x: number; y: number; ch: string }[]>();
     for (const c of cells) {
       const obj = LEGEND[c.ch]?.obj;
@@ -595,79 +518,42 @@ export class World3D {
     const isObj = (x: number, y: number, o: Obj) => LEGEND[charAt(map, x, y)]?.obj === o;
     const shadowSpots: { x: number; y: number; s: number }[] = [];
     for (const [obj, list] of byObj) {
-      const geo = template(obj);
-      if (!geo) continue;
-      const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-      if (SWAY.includes(obj)) {
-        const u = this.swayUniform;
-        mat.onBeforeCompile = (shader) => {
-          shader.uniforms.uTime = u;
-          shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            `#include <begin_vertex>
-            #ifdef USE_INSTANCING
-              vec3 ip = instanceMatrix[3].xyz;
-            #else
-              vec3 ip = vec3(0.0);
-            #endif
-            float sw = sin(uTime * 2.2 + ip.x * 0.8 + ip.z * 0.6) + 0.5 * sin(uTime * 3.7 + ip.x * 1.7);
-            transformed.x += sw * 0.05 * position.y * 2.0;`,
-          );
-        };
+      const sprite = PROPS[obj];
+      if (sprite) {
+        const mat = spriteMaterial(pixelTexture(paintProp(sprite)), sprite.w, sprite.h, sprite.sway);
+        const mesh = new THREE.InstancedMesh(spriteQuad, mat, list.length);
+        mesh.frustumCulled = false;
+        const m = new THREE.Matrix4();
+        list.forEach((c, i) => {
+          mesh.setMatrixAt(i, m.makeTranslation(c.x + 0.5, 0, c.y + sprite.z));
+          if (sprite.sway) this.tallIndex.set(`${c.x},${c.y}`, { mesh, index: i });
+          if (sprite.shadow) shadowSpots.push({ x: c.x, y: c.y + sprite.z - 0.5, s: sprite.shadow });
+          if (obj === 'lamp') this.addGlow(c.x, c.y);
+        });
+        this.mapGroup.add(mesh);
+        continue;
       }
-      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      const block = blockOf(obj);
+      const geo = block?.geo ?? template(obj);
+      if (!geo) continue;
+      const mesh = new THREE.InstancedMesh(geo, block?.mats ?? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), list.length);
       const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      const color = new THREE.Color();
       list.forEach((c, i) => {
         let ry = 0;
-        let s = 1;
-        let jitter = 0;
-        if (obj === 'tree' || obj === 'roundtree' || obj === 'snowtree') {
-          s = 0.92 + rng.next() * 0.16;
-          ry = rng.next() * Math.PI;
-          jitter = 0.08;
-          shadowSpots.push({ x: c.x, y: c.y, s: 1.3 });
-        } else if (obj === 'rock' || obj === 'boulder') {
-          ry = rng.next() * Math.PI;
-          shadowSpots.push({ x: c.x, y: c.y, s: 0.9 });
-        } else if (obj === 'fence') {
+        if (obj === 'fence') {
           const horiz = isObj(c.x - 1, c.y, 'fence') || isObj(c.x + 1, c.y, 'fence');
           const vert = isObj(c.x, c.y - 1, 'fence') || isObj(c.x, c.y + 1, 'fence');
           ry = vert && !horiz ? Math.PI / 2 : 0;
-        } else if (obj === 'tall' || obj === 'flowers' || obj === 'snowtall') {
-          ry = (rng.int(0, 3) * Math.PI) / 2;
-        } else if (obj === 'mountain') {
-          s = 1;
         }
-        q.setFromEuler(new THREE.Euler(0, ry, 0));
-        const jx = (rng.next() - 0.5) * jitter;
-        const jz = (rng.next() - 0.5) * jitter;
-        m.compose(new THREE.Vector3(c.x + 0.5 + jx, 0, c.y + 0.5 + jz), q, new THREE.Vector3(s, obj === 'mountain' ? 0.9 + rng.next() * 0.25 : s, s));
-        mesh.setMatrixAt(i, m);
-        const k = obj === 'tree' || obj === 'roundtree' || obj === 'tall' || obj === 'snowtree' ? 0.9 + rng.next() * 0.18 : 0.96 + rng.next() * 0.08;
-        mesh.setColorAt(i, color.setRGB(k, k, k));
-        if (obj === 'tall' || obj === 'snowtall') this.tallIndex.set(`${c.x},${c.y}`, { mesh, index: i });
+        mesh.setMatrixAt(i, m.makeRotationY(ry).setPosition(c.x + 0.5, 0, c.y + 0.5));
       });
-      mesh.instanceMatrix.needsUpdate = true;
       this.mapGroup.add(mesh);
-      if (obj === 'lamp') {
-        // Lamp glow halos that brighten in the evening.
-        for (const c of list) {
-          const mat = new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
-          const sp = new THREE.Sprite(mat as unknown as THREE.SpriteMaterial);
-          sp.position.set(c.x + 0.5, 1.45, c.y + 0.5);
-          sp.scale.set(1.6, 1.6, 1);
-          this.lampMats.push(mat);
-          this.mapGroup.add(sp);
-        }
-      }
     }
     if (shadowSpots.length) {
-      const sh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobShadow(), transparent: true, depthWrite: false }), shadowSpots.length);
+      const sh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobShadow(), transparent: true, depthWrite: false }), shadowSpots.length);
       const m = new THREE.Matrix4();
       shadowSpots.forEach((p, i) => {
-        m.makeScale(p.s, 1, p.s).setPosition(p.x + 0.5, 0.012, p.y + 0.55);
+        m.makeScale(p.s, 1, p.s).setPosition(p.x + 0.5, 0.012, p.y + 0.5);
         sh.setMatrixAt(i, m);
       });
       this.mapGroup.add(sh);
@@ -677,7 +563,7 @@ export class World3D {
   private buildWalls(map: MapDef, cells: { x: number; y: number; ch: string }[]): void {
     const [a, b] = map.wallpaper ?? ['#f0e0c0', '#e8d4b0'];
     const front = new THREE.MeshLambertMaterial({ map: wallpaperTexture(a, b) });
-    const top = new THREE.MeshBasicMaterial({ color: 0x2a2630 });
+    const top = new THREE.MeshBasicMaterial({ color: 0x3c2c30 });
     const side = new THREE.MeshLambertMaterial({ color: new THREE.Color(b).multiplyScalar(0.8) });
     // BoxGeometry face order: +x, -x, +y, -y, +z, -z.
     const mats = [side, side, top, top, front, side];
@@ -696,19 +582,20 @@ export class World3D {
     const L = this.outdoor ? LIGHTING[this.tod] : LIGHTING.day;
     this.hemi.color.setHex(L.sky);
     this.hemi.groundColor.setHex(L.ground);
-    this.hemi.intensity = this.outdoor ? L.hemi : 1.25;
+    this.hemi.intensity = this.outdoor ? L.hemi : 1.9;
     this.sun.color.setHex(L.sunColor);
-    this.sun.intensity = this.outdoor ? L.sun : 1.3;
+    this.sun.intensity = this.outdoor ? L.sun : 1.5;
     const bg = this.outdoor ? L.bg : 0x0a0a10;
     this.scene.background = new THREE.Color(bg);
-    this.scene.fog = this.outdoor ? new THREE.Fog(bg, DIST + 8, DIST + 30) : null;
-    for (const m of this.lampMats) m.opacity = this.outdoor ? L.lamps * 0.8 : 0;
+    spriteTint.value.setHex(this.outdoor ? L.tint : 0xffffff);
+    for (const m of this.lampMats) m.opacity = this.outdoor ? L.lamps * 0.7 : 0;
   }
 
   render(dt: number): void {
     this.time += dt;
-    this.swayUniform.value = this.time;
-    if (this.water) this.water.offset.set(Math.sin(this.time * 0.4) * 0.05, this.time * 0.03);
+    swayTime.value = this.time;
+    // The water pattern moves in whole texels.
+    if (this.water) this.water.offset.set(Math.round(Math.sin(this.time * 0.8) * 2) / (TILE_W * 2), Math.floor(this.time * 2.5) / (TILE_H * 2));
     if (timeOfDay() !== this.tod) this.applyLighting();
 
     for (let i = this.rustles.length - 1; i >= 0; i--) {
@@ -716,8 +603,7 @@ export class World3D {
       r.t += dt;
       const p = Math.min(1, r.t / 0.35);
       const squash = 1 - Math.sin(p * Math.PI) * 0.35;
-      const wob = Math.sin(p * Math.PI * 3) * 0.1 * (1 - p);
-      const m = r.base.clone().multiply(new THREE.Matrix4().makeRotationZ(wob)).multiply(new THREE.Matrix4().makeScale(1 + (1 - squash) * 0.5, squash, 1 + (1 - squash) * 0.5));
+      const m = r.base.clone().multiply(new THREE.Matrix4().makeScale(1 + (1 - squash) * 0.5, squash, 1 + (1 - squash) * 0.5));
       r.mesh.setMatrixAt(r.index, p >= 1 ? r.base : m);
       r.mesh.instanceMatrix.needsUpdate = true;
       if (p >= 1) this.rustles.splice(i, 1);
@@ -730,7 +616,7 @@ export class World3D {
     this.camera.position.set(cx, this.focus.y + Math.sin(PITCH) * d, cz);
     this.camera.lookAt(this.focus.x + 0.5, this.focus.y + 0.5, this.focus.z + 0.5);
     this.camera.updateMatrixWorld();
-    for (const a of this.actors) a.sync(this.camera);
+    for (const a of this.actors) a.sync();
     this.sun.position.set(this.focus.x - 6, 14, this.focus.z + 8);
     this.sun.target.position.set(this.focus.x, 0, this.focus.z);
     this.renderer.render(this.scene, this.camera);
@@ -740,144 +626,121 @@ export class World3D {
 // ---------------------------------------------------------------------------
 // Buildings
 
+/** Cubes with pixel textures: mountains, cliffs and hedges. */
+const blocks = new Map<Obj, { geo: THREE.BufferGeometry; mats: THREE.Material[] }>();
+function blockOf(obj: Obj): { geo: THREE.BufferGeometry; mats: THREE.Material[] } | null {
+  const height = { mountain: 1.5, cliff: 0.8, hedge: 0.75 }[obj as string];
+  if (!height) return null;
+  const hit = blocks.get(obj);
+  if (hit) return hit;
+  const face = obj === 'hedge' ? hedgeTexture() : rockTexture(Math.round(height * RISE));
+  const side = new THREE.MeshLambertMaterial({ map: face });
+  const top = new THREE.MeshLambertMaterial({ map: obj === 'hedge' ? hedgeTexture() : grassTopTexture() });
+  const b = { geo: new THREE.BoxGeometry(1, height, 1).translate(0, height / 2, 0), mats: [side, side, top, top, side, side] };
+  blocks.set(obj, b);
+  return b;
+}
+
 function buildBuilding(b: Building): THREE.Group {
   const g = new THREE.Group();
   const W = b.w;
   const D = b.h;
   const style = {
-    house: { wall: '#f4ead8', roof: '#d0584c', wallH: 1.85, brick: false },
-    bighouse: { wall: '#f0e4cc', roof: '#4c78c8', wallH: 2.0, brick: false },
-    center: { wall: '#f8f4f0', roof: '#e04848', wallH: 2.3, brick: false },
-    mart: { wall: '#f4f6fa', roof: '#3c78d8', wallH: 2.2, brick: false },
-    lab: { wall: '#e8ecf0', roof: '#6a7888', wallH: 2.4, brick: false },
-    gym: { wall: '#b89c7c', roof: '#7a5a48', wallH: 2.7, brick: true },
+    house: { wall: '#f4e6cc', roof: '#d0584c', wallH: 2.3 },
+    bighouse: { wall: '#f0e0c4', roof: '#4c78c8', wallH: 2.5 },
+    center: { wall: '#f8f0e4', roof: '#e8785c', wallH: 2.7 },
+    mart: { wall: '#eef2f6', roof: '#4c8cd0', wallH: 2.7 },
+    lab: { wall: '#e4e8ec', roof: '#7c8c9c', wallH: 2.8 },
+    gym: { wall: '#c0a484', roof: '#8c6450', wallH: 3.0 },
   }[b.kind];
-  const wallColor = b.wall ?? style.wall;
-  const roofColor = b.roof ?? style.roof;
-  const wallTex = style.brick ? brickTexture(wallColor) : sidingTexture(wallColor);
-  const wt = wallTex.clone();
-  wt.repeat.set(W / 2, style.wallH / 2);
-  wt.needsUpdate = true;
-  const wallMat = new THREE.MeshLambertMaterial({ map: wt });
-  const walls = new THREE.Mesh(new THREE.BoxGeometry(W - 0.1, style.wallH, D - 0.4), wallMat);
-  walls.position.set(b.x + W / 2, style.wallH / 2, b.y + D / 2 - 0.1);
-  g.add(walls);
-  // Base trim.
-  const trim = new THREE.Mesh(new THREE.BoxGeometry(W - 0.02, 0.22, D - 0.32), new THREE.MeshLambertMaterial({ color: 0x8a7a6a }));
-  trim.position.set(b.x + W / 2, 0.11, b.y + D / 2 - 0.1);
-  g.add(trim);
-
+  const wall = b.wall ?? style.wall;
+  const roof = b.roof ?? style.roof;
+  const H = style.wallH;
+  const cx = b.x + W / 2;
   const frontZ = b.y + D - 0.3;
-  const roofTex = roofTexture(roofColor).clone();
-  roofTex.repeat.set(W / 1.5, 2);
-  roofTex.needsUpdate = true;
-  const roofMat = new THREE.MeshLambertMaterial({ map: roofTex, flatShading: true });
-  if (b.kind === 'lab' || b.kind === 'mart' || b.kind === 'center') {
-    // Flat roof with a raised rim.
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 0.2, 0.35, D - 0.1), roofMat);
-    roof.position.set(b.x + W / 2, style.wallH + 0.17, b.y + D / 2 - 0.1);
-    g.add(roof);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, 0.14, 0.3), new THREE.MeshLambertMaterial({ color: new THREE.Color(roofColor).multiplyScalar(0.75) }));
-    lip.position.set(b.x + W / 2, style.wallH + 0.05, frontZ + 0.15);
-    g.add(lip);
+  const backZ = b.y + 0.2;
+  const depth = frontZ - backZ;
+  const [label, labelColor] = { center: ['REST STOP', '#d05848'], mart: ['SHOP', '#3c78c0'], gym: ['GYM', '#7a5a48'], lab: ['LAB', '#5a6878'] }[b.kind as string] ?? [];
+
+  const plain = new THREE.MeshLambertMaterial({ color: new THREE.Color(wall).multiplyScalar(0.8) });
+  const front = new THREE.MeshLambertMaterial({
+    map: facadeTexture({ wall, roof, kind: b.kind, w: W, rows: Math.round(H * RISE), door: Math.floor(W / 2) + 0.5, label, labelColor }),
+  });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, depth), [plain, plain, plain, plain, front, plain]);
+  body.position.set(cx, H / 2, (frontZ + backZ) / 2);
+  g.add(body);
+
+  const over = 0.15;
+  const rw = W + over * 2;
+  const px = Math.round(rw * TILE_W);
+  if (b.kind === 'center' || b.kind === 'mart' || b.kind === 'lab') {
+    const top = new THREE.MeshLambertMaterial({ map: flatRoofTexture(roof, px, Math.round((depth + 0.2) * TILE_H)) });
+    const rim = new THREE.MeshLambertMaterial({ color: new THREE.Color(roof).multiplyScalar(0.8) });
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.45, depth + 0.2), [rim, rim, top, rim, rim, rim]);
+    slab.position.set(cx, H + 0.2, (frontZ + backZ) / 2 + 0.05);
+    g.add(slab);
   } else {
-    // Gabled roof running left-right, overhanging the walls.
-    const rise = b.kind === 'gym' ? 1.0 : 1.15;
-    const half = D / 2 + 0.05;
-    const shape = new THREE.Shape();
-    shape.moveTo(-half, 0);
-    shape.lineTo(0, rise);
-    shape.lineTo(half, 0);
-    shape.lineTo(-half, 0);
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: W + 0.3, bevelEnabled: false });
-    geo.rotateY(Math.PI / 2);
-    // Extrusion UVs come out in shape units; rescale for the tile texture.
-    const roof = new THREE.Mesh(geo, roofMat);
-    roof.position.set(b.x - 0.15, style.wallH, b.y + D / 2 - 0.1);
-    g.add(roof);
-    const ridge = new THREE.Mesh(new THREE.BoxGeometry(W + 0.34, 0.12, 0.16), new THREE.MeshLambertMaterial({ color: new THREE.Color(roofColor).multiplyScalar(0.7) }));
-    ridge.position.set(b.x + W / 2, style.wallH + rise, b.y + D / 2 - 0.1);
+    // Two slopes meeting at a left-right ridge, overhanging the walls.
+    const rise = b.kind === 'gym' ? 1.1 : 1.25;
+    const z0 = backZ - 0.1;
+    const z1 = frontZ + 0.25;
+    const zm = (z0 + z1) / 2;
+    const y0 = H - 0.12;
+    const y1 = H + rise;
+    const x0 = cx - rw / 2;
+    const x1 = cx + rw / 2;
+    const rows = Math.round((z1 - zm) * TILE_H + (y1 - y0) * RISE);
+    const mat = new THREE.MeshLambertMaterial({ map: roofTexture(roof, px, rows), side: THREE.DoubleSide });
+    const slope = (za: number, zb: number) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([x0, y1, zm, x0, y0, za, x1, y0, zb, x0, y1, zm, x1, y0, zb, x1, y1, zm], 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1], 2));
+      geo.computeVertexNormals();
+      return new THREE.Mesh(geo, mat);
+    };
+    g.add(slope(z1, z1), slope(z0, z0));
+    const gable = new THREE.BufferGeometry();
+    gable.setAttribute('position', new THREE.Float32BufferAttribute([cx - W / 2, y1 - 0.1, zm, cx - W / 2, y0, backZ, cx - W / 2, y0, frontZ, cx + W / 2, y1 - 0.1, zm, cx + W / 2, y0, frontZ, cx + W / 2, y0, backZ], 3));
+    gable.computeVertexNormals();
+    g.add(new THREE.Mesh(gable, new THREE.MeshLambertMaterial({ color: new THREE.Color(wall).multiplyScalar(0.8), side: THREE.DoubleSide })));
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.1, 0.16, 0.2), new THREE.MeshLambertMaterial({ color: new THREE.Color(roof).multiplyScalar(0.65) }));
+    ridge.position.set(cx, y1, zm);
     g.add(ridge);
-    if (b.kind === 'house' || b.kind === 'bighouse') {
-      const ch = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.7, 0.32), new THREE.MeshLambertMaterial({ color: 0x9a6a50 }));
-      ch.position.set(b.x + W * 0.75, style.wallH + rise * 0.75, b.y + D / 2 - 0.4);
-      g.add(ch);
+    if (b.kind !== 'gym') {
+      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, 0.4), new THREE.MeshLambertMaterial({ color: 0xa87058 }));
+      chimney.position.set(b.x + W * 0.78, y1 - 0.05, zm + 0.3);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.14, 0.52), new THREE.MeshLambertMaterial({ color: 0x6c4438 }));
+      cap.position.set(b.x + W * 0.78, y1 + 0.42, zm + 0.3);
+      g.add(chimney, cap);
     }
   }
-
-  // Door on the front, at the bottom-row door tile (centre column by convention, or b.x + W/2).
-  const doorX = b.x + Math.floor(W / 2) + 0.5;
-  const doorMat = new THREE.MeshLambertMaterial({ color: b.kind === 'center' || b.kind === 'mart' ? 0x9ad0f0 : 0x8a5a38 });
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.18, 0.06), new THREE.MeshLambertMaterial({ color: 0xffffff }));
-  doorFrame.position.set(doorX, 0.59, frontZ + 0.02);
-  const door = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.08, 0.06), doorMat);
-  door.position.set(doorX, 0.54, frontZ + 0.05);
-  g.add(doorFrame, door);
-  const step = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 0.4), new THREE.MeshLambertMaterial({ color: 0xc8c0b0 }));
-  step.position.set(doorX, 0.03, frontZ + 0.22);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.3), new THREE.MeshLambertMaterial({ color: 0xd8d0c0 }));
+  step.position.set(b.x + Math.floor(W / 2) + 0.5, 0.03, frontZ + 0.15);
   g.add(step);
-
-  // Windows on the front.
-  const winMat = new THREE.MeshLambertMaterial({ color: 0xa8d8f8, emissive: 0x203040 });
-  const frameMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  for (let i = 0; i < W; i++) {
-    const wx = b.x + i + 0.5;
-    if (Math.abs(wx - doorX) < 0.9) continue;
-    if (b.kind === 'center' || b.kind === 'mart' || b.kind === 'lab') {
-      const fr = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.7, 0.04), frameMat);
-      fr.position.set(wx, 0.95, frontZ + 0.02);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.58, 0.05), winMat);
-      win.position.set(wx, 0.95, frontZ + 0.04);
-      g.add(fr, win);
-    } else if (i % 2 === (W % 2 ? 0 : 1) || W <= 4) {
-      const fr = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 0.04), frameMat);
-      fr.position.set(wx, 0.92, frontZ + 0.02);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.46, 0.05), winMat);
-      win.position.set(wx, 0.92, frontZ + 0.04);
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.14), new THREE.MeshLambertMaterial({ color: 0x7a5a40 }));
-      sill.position.set(wx, 0.62, frontZ + 0.08);
-      g.add(fr, win, sill);
-    }
-  }
-
-  // Signs over the door.
-  const label = { center: ['REST STOP', '#e04848'], mart: ['SHOP', '#3c78d8'], gym: ['GYM', '#7a5a48'], lab: ['LAB', '#5a6878'] }[b.kind as string];
-  if (label) {
-    const tex = signTexture(label[0], label[1]);
-    const sw = Math.min(W - 0.6, 2.6);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(sw, sw * (160 / 512)), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-    sign.position.set(doorX, style.wallH - 0.2, frontZ + 0.08);
-    g.add(sign);
-  }
   return g;
 }
 
-let glow: THREE.CanvasTexture | null = null;
 function glowTexture(): THREE.CanvasTexture {
-  if (glow) return glow;
-  glow = paintedTexture('glow', 128, 128, (ctx, w, h) => {
-    const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-    g.addColorStop(0, 'rgba(255,240,180,0.9)');
-    g.addColorStop(0.4, 'rgba(255,220,140,0.35)');
-    g.addColorStop(1, 'rgba(255,200,120,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-  }, false);
-  return glow;
+  return paintedTexture('glow', 32, 32, (ctx) => {
+    for (const [r, a] of [[15, 0.12], [11, 0.16], [7, 0.24], [4, 0.4]]) {
+      ctx.fillStyle = `rgba(255,220,140,${a})`;
+      for (let y = -r; y < r; y++) {
+        const half = Math.round(Math.sqrt(r * r - (y + 0.5) ** 2));
+        ctx.fillRect(16 - half, 16 + y, half * 2, 1);
+      }
+    }
+  });
 }
 
 let itemTex: THREE.CanvasTexture | null = null;
 function itemBillboard(): THREE.Object3D {
-  if (!itemTex) {
-    itemTex = paintedTexture('itemball', 256, 256, (ctx, w) => pouchIcon(ctx, w / 2, w * 0.55, w * 0.36), false);
-  }
+  itemTex ??= pixelTexture(pixelate(14, 14, (c) => {
+    c.translate(7, 7.4);
+    pouchVector(c, 6, '#d85848', 0);
+  }));
   const g = new THREE.Group();
-  const h = 0.55 / Math.cos(PITCH);
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.55, h), new THREE.MeshBasicMaterial({ map: itemTex, alphaTest: 0.5, alphaToCoverage: true }));
-  plane.position.set(0, h / 2, 0.1);
-  const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.3), new THREE.MeshBasicMaterial({ map: blobShadow(), transparent: true, depthWrite: false }));
-  sh.rotation.x = -Math.PI / 2;
-  sh.position.y = 0.012;
-  g.add(plane, sh);
+  const mesh = new THREE.Mesh(spriteQuad, spriteMaterial(itemTex, 14, 14));
+  mesh.frustumCulled = false;
+  g.add(mesh, flatShadow(0.6, 0.4));
   return g;
 }
